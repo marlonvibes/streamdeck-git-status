@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body{font:13px -apple-system,sans-serif;background:#2d2d2d;color:#ddd;margin:12px}
+input{display:block;width:100%;box-sizing:border-box;background:#414141;color:white;border:1px solid #666;padding:7px;margin:5px 0 12px;border-radius:4px}
+p{color:#bbb;line-height:1.45}
+</style>
+<label>Repository or worktree root<input id="folder" placeholder="~/Developer/example" spellcheck="false" disabled></label>
+<label>Short label (optional)<input id="label" maxlength="12" disabled></label>
+<p>Updates every 30 seconds. Press the key to refresh. Ahead and behind counts use your last fetch.</p>
+<script>
+function connectElgatoStreamDeckSocket(port, uuid, event, info, actionInfo) {
+  const ws = new WebSocket('ws://127.0.0.1:' + port)
+  const {action, context, payload} = JSON.parse(actionInfo)
+  const folder = document.getElementById('folder')
+  const label = document.getElementById('label')
+  function load(settings) {
+    folder.value = settings.folder || ''
+    label.value = settings.label || ''
+  }
+  load(payload.settings || {})
+  ws.onopen = () => {
+    ws.send(JSON.stringify({event,uuid}))
+    folder.disabled = label.disabled = false
+  }
+  ws.onmessage = e => {
+    const msg = JSON.parse(e.data)
+    if (msg.event === 'didReceiveSettings' && !document.querySelector('input:focus')) load(msg.payload.settings)
+  }
+  folder.oninput = label.oninput = () => ws.send(JSON.stringify({
+    event:'setSettings',action,context:uuid,payload:{folder:folder.value,label:label.value}
+  }))
+}
+</script>
