@@ -2,33 +2,44 @@
 <meta charset="utf-8">
 <style>
 body{font:13px -apple-system,sans-serif;background:#2d2d2d;color:#ddd;margin:12px}
-input{display:block;width:100%;box-sizing:border-box;background:#414141;color:white;border:1px solid #666;padding:7px;margin:5px 0 12px;border-radius:4px}
-p{color:#bbb;line-height:1.45}
+input[type=text]{display:block;width:100%;box-sizing:border-box;background:#414141;color:white;border:1px solid #666;padding:7px;margin:6px 0 12px;border-radius:4px}
+p{color:#bbb;line-height:1.45}label{display:block;margin-bottom:12px}input{vertical-align:middle}
 </style>
-<label>Repository or worktree root<input id="folder" placeholder="~/Developer/example" spellcheck="false" disabled></label>
-<label>Short label (optional)<input id="label" maxlength="12" disabled></label>
-<p>Updates every 30 seconds. Press the key to refresh. Ahead and behind counts use your last fetch.</p>
+<label>Repository or worktree root<input type="text" id="folder" placeholder="~/Developer/example" spellcheck="false" disabled></label>
+<label><input type="checkbox" id="short" disabled> Use automatic short name</label>
+<label>Display name override<input type="text" id="label" maxlength="10" disabled></label>
+<label><input type="checkbox" id="autoFetch" disabled> Fetch upstream every 10 min and on press</label>
+<p>Local status refreshes every 30 seconds. Press to review in your browser. Fetch updates the remote tracking branch only. Leave it off to use your last fetch.</p>
 <script>
 function connectElgatoStreamDeckSocket(port, uuid, event, info, actionInfo) {
   const ws = new WebSocket('ws://127.0.0.1:' + port)
-  const {action, context, payload} = JSON.parse(actionInfo)
-  const folder = document.getElementById('folder')
-  const label = document.getElementById('label')
+  const {action,payload} = JSON.parse(actionInfo)
+  const [folder,short,label,autoFetch] = ['folder','short','label','autoFetch'].map(id=>document.getElementById(id))
+  function preview() {
+    const base=folder.value.trim().split('/').filter(Boolean).pop() || 'Git'
+    const words=base.split(/[-_.\s]+/).filter(Boolean)
+    label.placeholder=short.checked?(words.length>1?words.map(w=>w[0]).join(''):base.slice(0,4)).toUpperCase():base
+  }
   function load(settings) {
-    folder.value = settings.folder || ''
-    label.value = settings.label || ''
+    folder.value=settings.folder || ''
+    label.value=settings.label || ''
+    short.checked=settings.short!==false
+    autoFetch.checked=settings.autoFetch===true
+    preview()
   }
   load(payload.settings || {})
   ws.onopen = () => {
     ws.send(JSON.stringify({event,uuid}))
-    folder.disabled = label.disabled = false
+    folder.disabled=short.disabled=label.disabled=autoFetch.disabled=false
   }
   ws.onmessage = e => {
-    const msg = JSON.parse(e.data)
-    if (msg.event === 'didReceiveSettings' && !document.querySelector('input:focus')) load(msg.payload.settings)
+    const msg=JSON.parse(e.data)
+    if (msg.event==='didReceiveSettings' && !document.querySelector('input:focus')) load(msg.payload.settings)
   }
-  folder.oninput = label.oninput = () => ws.send(JSON.stringify({
-    event:'setSettings',action,context:uuid,payload:{folder:folder.value,label:label.value}
-  }))
+  for (const input of document.querySelectorAll('input')) input.oninput=()=>{
+    preview()
+    ws.send(JSON.stringify({event:'setSettings',action,context:uuid,
+      payload:{folder:folder.value,label:label.value,short:short.checked,autoFetch:autoFetch.checked}}))
+  }
 }
 </script>

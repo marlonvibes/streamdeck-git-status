@@ -5,42 +5,123 @@ const path = require('node:path')
 const run = promisify(execFile)
 
 function parse(output) {
-  let count = 0, conflict = false, tracking = 'No upstream'
+  const files = []
+  let conflict = false, tracking = 'No upstream', branch = '', upstream = ''
+  let ahead = null, behind = null
   const records = output.split('\0')
   for (let i=0; i<records.length; i++) {
     const record = records[i]
     if (!record) continue
-    if (record.startsWith('# branch.head (detached)')) tracking = 'Detached'
+    if (record.startsWith('# branch.head ')) {
+      branch = record.slice(14)
+      if (branch === '(detached)') tracking = 'Detached'
+    }
+    if (record.startsWith('# branch.upstream ')) upstream = record.slice(18)
     if (record.startsWith('# branch.ab ')) {
-      const [,ahead,behind] = record.match(/\+(\d+) -(\d+)/)
-      tracking = ahead === '0' && behind === '0' ? 'In sync' : '↑'+ahead+'  ↓'+behind
+      const match = record.match(/\+(\d+) -(\d+)/)
+      ahead = Number(match[1])
+      behind = Number(match[2])
+      tracking = !ahead && !behind ? 'In sync' : '↑'+ahead+'  ↓'+behind
     }
     if (record.startsWith('# ')) continue
-    if (!/^[12u?] /.test(record)) throw Error('Unexpected Git record')
-    if (record[0] === '2') i++ // Original path of a rename or copy.
+    // Porcelain v2 has a fixed number of fields before the raw path.
+    const fields = {'1':8,'2':9,u:10,'?':1}[record[0]]
+    if (!fields) throw Error('Unexpected Git record')
+    const name = record.split(' ').slice(fields).join(' ')
+    const xy = record[0] === '?' ? '??' : record.slice(2,4)
     if (record[0] === 'u') conflict = true
-    count++
+    files.push({name,xy,original:record[0] === '2' ? records[++i] : undefined})
   }
-  return {count, conflict, tracking}
+  return {count:files.length, files, conflict, tracking, branch, upstream, ahead, behind}
 }
 
-async function status({folder='',label=''}) {
-  const cwd = folder.trim().replace(/^~\//, () => homedir()+'/')
-  const name = label.trim() || path.basename(cwd) || 'Git'
-  if (!cwd) return {name, text:'Set path', detail:'Select key',color:'#94acc8'}
-  const unavailable = {name,text:'Check path',detail:'Unavailable',color:'#abb5c7'}
-  if (!path.isAbsolute(cwd)) return unavailable
-  const git = async args => (await run('/usr/bin/git',
-    ['--no-optional-locks','-c','core.fsmonitor=false',...args],
-    {cwd, timeout:8000, maxBuffer:16*1024*1024,
-     env:{HOME:homedir(),PATH:'/usr/bin:/bin',GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1'}})).stdout
-  try {
-    if (await git(['rev-parse','--show-prefix']) !== '\n') return unavailable
-    const {count, conflict, tracking} = parse(await git([
-      'status','--porcelain=v2','--branch','-z','--untracked-files=all','--ignore-submodules=none']))
-    return {name,text:count ? count+' file'+(count===1?'':'s') : 'Clean',
-      detail:conflict?'Conflict':tracking,
-      color:conflict?'#ff7379':count?'#ffc05b':tracking==='In sync'?'#61eabb':'#8fc5ff'}
-  } catch { return unavailable }
+function directory(folder='') {
+  return folder.trim().replace(/^~\//, () => homedir()+'/')
 }
-module.exports = {status,parse}
+function shortName(folder,label='',short=true) {
+  const base = path.basename(directory(folder)) || 'Git'
+  const words = base.split(/[-_.\s]+/).filter(Boolean)
+  const auto = words.length>1 ? words.map(w=>w[0]).join('') : base.slice(0,4)
+  return label.trim() || (short ? auto.toUpperCase() : base)
+}
+async function git(cwd,args,{fetch=false,patch=false}={}) {
+  const env = {HOME:homedir(),PATH:'/usr/bin:/bin',GIT_TERMINAL_PROMPT:'0',
+    GIT_NO_LAZY_FETCH:'1',GIT_LITERAL_PATHSPECS:'1',LC_ALL:'C',
+    GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes',
+    GIT_ASKPASS:'/usr/bin/false',GCM_INTERACTIVE:'Never'}
+  if (process.env.SSH_AUTH_SOCK) env.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK
+  try {
+    const result = await run('/usr/bin/git',
+      ['--no-optional-locks','-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null',...args],
+      {cwd, timeout:fetch?20000:8000, maxBuffer:patch?1024*1024:16*1024*1024,env})
+    return result.stdout
+  } catch (e) {
+    if (patch && args.includes('--no-index') && e.code===1) return e.stdout
+    throw e
+  }
+}
+async function inspect(cwd) {
+  if (!path.isAbsolute(cwd) || await git(cwd,['rev-parse','--show-prefix']) !== '\n') throw Error('Invalid root')
+  return parse(await git(cwd,['status','--porcelain=v2','--branch','--ahead-behind','-z',
+    '--untracked-files=all','--ignore-submodules=none']))
+}
+
+// Only update the configured remote tracking ref. Never merge or touch the working tree.
+async function updateRemote(cwd,branch) {
+  const ref = 'refs/heads/'+branch
+  const format = '%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)'
+  const [local,remote,source,dest] = (await git(cwd,['for-each-ref','--format='+format,ref])).trim().split('\0')
+  if (local!==ref || !remote || remote==='.' || !source.startsWith('refs/heads/') ||
+      !dest.startsWith('refs/remotes/')) throw Error('No remote tracking branch')
+  await git(cwd,['fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head',
+    '--no-auto-maintenance','--refmap=','--',remote,'+'+source+':'+dest],{fetch:true})
+}
+
+async function status({folder='',label='',short=true,autoFetch=false},memory={},force=false) {
+  const cwd = directory(folder)
+  const name = shortName(folder,label,short)
+  if (!cwd) return {name,text:'Set path',detail:'Select key',color:'#94acc8'}
+  try {
+    let data = await inspect(cwd)
+    const target = JSON.stringify([cwd,data.branch,data.upstream])
+    if (autoFetch && data.upstream) {
+      if (force || memory.target!==target || Date.now()-memory.attempt>=600000) {
+        memory.target=target
+        memory.attempt=Date.now()
+        try {
+          await updateRemote(cwd,data.branch)
+          memory.checked=Date.now()
+          memory.failed=false
+        } catch { memory.failed=true }
+        data=await inspect(cwd)
+        if (target!==JSON.stringify([cwd,data.branch,data.upstream])) memory.failed=true
+      }
+      data.stale=memory.failed
+      if (!data.stale) data.checked=memory.checked
+    }
+    const {count,conflict,tracking,ahead,behind,stale}=data
+    const color = conflict || (ahead && behind) ? '#ff7379' : count ? '#ffc05b' :
+      stale || ahead===null ? '#abb5c7' : ahead || behind ? '#8fc5ff' : '#61eabb'
+    return {...data,name,repo:path.basename(cwd),text:count ? count+' file'+(count===1?'':'s') : 'Clean',
+      detail:conflict?'Conflict':tracking,color}
+  } catch { return {name,text:'Check path',detail:'Unavailable',color:'#abb5c7'} }
+}
+
+async function commits(cwd,data) {
+  if (!data.ahead) return []
+  const output=await git(cwd,['log','-100','--no-show-signature','--format=%h %s','@{upstream}..HEAD','--'])
+  return output.trimEnd().split('\n').filter(Boolean)
+}
+async function patches(cwd,file) {
+  const args=['diff','--no-color','--no-ext-diff','--no-textconv','--no-relative']
+  const diff = extra=>git(cwd,[...args,...extra],{patch:true})
+  const {name,xy,original}=file
+  if (xy==='??') return [['Untracked',await diff(['--no-index','--','/dev/null',name])]]
+  const result=[]
+  const paths=original?[original,name]:[name]
+  if (xy[0]!=='.' && !['DD','AU','UD','UA','DU','AA','UU'].includes(xy))
+    result.push(['Staged',await diff(['--cached','--',...paths])])
+  if (xy[1]!=='.') result.push(['Working tree',await diff(['--',...paths])])
+  return result
+}
+module.exports={status,parse,directory,shortName,commits,patches}
