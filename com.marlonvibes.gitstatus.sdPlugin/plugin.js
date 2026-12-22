@@ -12,7 +12,8 @@ function image({name,text,color,count,conflict,ahead,behind,stale,detail}) {
   const size=Math.min(48,Math.floor(134/Math.max(1,width)))
   const number=n=>n>999?'999+':String(n)
   let main='',foot=''
-  if (count===undefined) main=text==='Set path'?'SET':'ERR'
+  if (detail==='Git unavailable') { main='GIT'; foot='MISSING' }
+  else if (count===undefined) main=text==='Set path'?'SET':'ERR'
   else if (count) main=number(count)
   else if (stale) main='?'
   else if (ahead===null) main='—'

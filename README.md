@@ -8,7 +8,7 @@ Give each working tree a key. Press it to see the files, diffs and commits behin
 
 ## Set up your first key
 
-You need macOS 13 or later, Stream Deck 7.1 or later with its Node 24 runtime, and working Git at `/usr/bin/git`. The plugin has no npm dependencies.
+You need macOS 13 or later, Stream Deck 7.1 or later with its Node 24 runtime, and a working Git installation. The plugin has no npm dependencies.
 
 1. Open a trusted `.streamDeckPlugin` package and approve installation in Stream Deck. If you have the source, [build the package](#build-the-package) first.
 2. Drag **Git Status → Repository** to an empty key.
@@ -55,6 +55,8 @@ The plugin never stages, commits or pushes. Preview limits are 1 MiB per diff an
 ## Privacy and troubleshooting
 
 Each review runs locally. **Keep the review URL private.** It contains a session secret and can authorize a pull. The link covers all open reviews in the dashboard. Quit Stream Deck to end the session immediately. See [security and data handling](SECURITY.md).
+
+The plugin uses Git's configured credential helpers, including SSH agent support for SSH remotes. GitHub CLI is optional. On macOS, the plugin searches system directories, both Homebrew prefixes and absolute directories inherited from Stream Deck. Restart Stream Deck after changing executable locations. **GIT MISSING** means no Git executable was found.
 
 If fetching works in Terminal but the key says **AUTH**, check whether Git can use your credential helper without a prompt. Stream Deck runs outside your login shell. Use a helper available to Git in that environment. Never paste credentials into the folder or label fields.
 

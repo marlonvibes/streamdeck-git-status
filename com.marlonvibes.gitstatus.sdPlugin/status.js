@@ -3,6 +3,8 @@ const {promisify} = require('node:util')
 const {homedir} = require('node:os')
 const path = require('node:path')
 const run = promisify(execFile)
+const {runtime}=require('./runtime')
+const {git:program,env}=runtime()
 
 function parse(output) {
   const files = []
@@ -45,15 +47,11 @@ function shortName(folder,label='',short=true) {
   return label.trim() || (short ? auto.toUpperCase() : base)
 }
 async function git(cwd,args,{fetch=false,patch=false}={}) {
-  const env = {HOME:homedir(),PATH:'/usr/bin:/bin',GIT_TERMINAL_PROMPT:'0',
-    GIT_NO_LAZY_FETCH:'1',GIT_LITERAL_PATHSPECS:'1',LC_ALL:'C',
-    GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes',
-    GIT_ASKPASS:'/usr/bin/false',GCM_INTERACTIVE:'Never'}
-  if (process.env.SSH_AUTH_SOCK) env.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK
+  if (!program) throw Error('Git unavailable')
   try {
-    const result = await run('/usr/bin/git',
+    const result = await run(program,
       ['--no-optional-locks','-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null',...args],
-      {cwd, timeout:fetch?20000:8000, maxBuffer:patch?1024*1024:16*1024*1024,env})
+      {cwd,windowsHide:true, timeout:fetch?20000:8000, maxBuffer:patch?1024*1024:16*1024*1024,env})
     return result.stdout
   } catch (e) {
     if (patch && args.includes('--no-index') && e.code===1) return e.stdout
@@ -84,6 +82,7 @@ async function updateRemote(cwd,branch) {
 async function status({folder='',label='',short=true,autoFetch=false},memory={},force=false) {
   const cwd = directory(folder)
   const name = shortName(folder,label,short)
+  if (!program) return {name,text:'Missing Git',detail:'Git unavailable',color:'#abb5c7'}
   if (!cwd) return {name,text:'Set path',detail:'Select key',color:'#94acc8'}
   try {
     let data = await inspect(cwd)
@@ -112,7 +111,7 @@ async function status({folder='',label='',short=true,autoFetch=false},memory={},
     const color = conflict || (ahead && behind) ? '#ff7379' : count ? '#ffc05b' :
       stale || ahead===null ? '#abb5c7' : ahead || behind ? '#8fc5ff' : '#61eabb'
     return {...data,name,repo:path.basename(cwd),text:count ? count+' file'+(count===1?'':'s') : 'Clean',
-      detail:conflict?'Conflict':data.problem?.startsWith('Authentication')?'Auth':tracking,color}
+      detail:conflict?'Conflict':/authentication/i.test(data.problem)?'Auth':tracking,color}
   } catch { return {name,text:'Check path',detail:'Unavailable',color:'#abb5c7'} }
 }
 
@@ -135,6 +134,10 @@ async function patches(cwd,file) {
 }
 function fetchProblem(error) {
   const message=error.stderr || error.message || ''
+  if (/credential[^\n]*not a git command|not found.*credential|: (?:command )?not found|cannot run .*credential|is not recognized/i.test(message))
+    return 'Authentication helper unavailable. Check your Git credential helper path and restart Stream Deck.'
+  if (/publickey|host key verification/i.test(message))
+    return 'SSH authentication failed. Verify the host and your SSH agent in a terminal.'
   if (/authenticat|askpass|username|permission denied|terminal prompts|repository not found/i.test(message))
     return 'Authentication failed. Check repository access and the Git credential helper.'
   if (/could not resolve|connection|timed out|connect to/i.test(message) || error.killed)

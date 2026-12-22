@@ -365,3 +365,31 @@ test('failed re-fetch at approval never updates HEAD',async t=>{
   await assert.rejects(()=>pull(folder,review,()=>true),/failed/)
   assert.equal(git('rev-parse','HEAD').trim(),head)
 })
+
+const {runtime}=require('./com.marlonvibes.gitstatus.sdPlugin/runtime')
+const {fetchProblem}=require('./com.marlonvibes.gitstatus.sdPlugin/status')
+test('macOS GUI launch discovers Git and both Homebrew helper directories',()=>{
+  const {git,env}=runtime('darwin',{PATH:'::.:relative:/tools/bin',SSH_AUTH_SOCK:'/example/agent',
+    GIT_DIR:'/unexpected',EXAMPLE_SECRET:'ignored'},'/example',file=>file==='/tools/bin/git')
+  assert.equal(git,'/tools/bin/git')
+  assert.equal(env.PATH,'/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:/tools/bin')
+  assert.equal(env.SSH_AUTH_SOCK,'/example/agent')
+  assert.equal(env.GIT_DIR,undefined)
+  assert.equal(env.EXAMPLE_SECRET,undefined)
+  assert.equal(env.GIT_TERMINAL_PROMPT,'0')
+  assert.equal(runtime('darwin',{},'/example',()=>false).git,undefined)
+})
+test('Windows discovery handles drive letters, spaces and a user install',()=>{
+  const home='C:/Users/Example'
+  const {git,env}=runtime('win32',{Path:'C:\\tools;.;relative',ProgramFiles:'C:/Program Files',
+    LOCALAPPDATA:home+'/AppData/Local',SystemRoot:'C:/Windows'},home,file=>file.includes('AppData'))
+  assert.equal(git,'C:\\Users\\Example\\AppData\\Local\\Programs\\Git\\cmd\\git.exe')
+  assert.ok(env.PATH.includes('C:\\Program Files\\GitHub CLI'))
+  assert.ok(env.PATH.endsWith(';C:\\tools'))
+  assert.equal(env.SystemRoot,'C:/Windows')
+})
+test('fetch errors distinguish missing helpers and SSH failures without echoing details',()=>{
+  assert.match(fetchProblem({stderr:'gh: command not found'}),/helper unavailable/)
+  assert.match(fetchProblem({stderr:'Permission denied (publickey)'}),/SSH agent/)
+  assert.doesNotMatch(fetchProblem({stderr:'authentication failed for private-example'}),/private-example/)
+})

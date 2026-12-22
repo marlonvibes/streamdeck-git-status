@@ -1,6 +1,6 @@
 {
   "Name":"Git Status", "UUID":"com.marlonvibes.gitstatus",
-  "Author":"marlonvibes", "Version":"0.4.0.0", "SDKVersion":2,
+  "Author":"marlonvibes", "Version":"0.4.1.0", "SDKVersion":2,
   "Description":"Local Git status for one working tree per key.",
   "CodePath":"plugin.js", "Nodejs":{"Version":"24"},
   "OS":[{"Platform":"mac","MinimumVersion":"13"}],

@@ -12,6 +12,8 @@ node --test test.js smoke.test.js
 
 The tests use disposable working trees and local bare remotes. The browser checks run in an isolated Chrome profile and skip if Chrome is unavailable. Before submitting browser changes, run them with Google Chrome installed and confirm they passed.
 
+Windows search paths have fixture tests only. Keep the manifest macOS-only until Git for Windows, credentials, key events, diffs and reviewed pulls have been tested on a Windows machine.
+
 For a hardware trial, [build a package](README.md#build-the-package) and install it yourself. A package with the same plugin ID updates your existing installation. Use a disposable checkout, configure a key, change one untracked file and verify the count. Press two keys and verify they share a browser page. Press the first key again and check that its tab is selected and refreshed. Compare an incoming diff with Git before testing Pull.
 
 ## Where to make changes
@@ -22,6 +24,7 @@ The plugin lives in `com.marlonvibes.gitstatus.sdPlugin/`.
 | --- | --- |
 | `manifest.json`, `settings.html` | Action identity and per-key settings |
 | `plugin.js` | Stream Deck events, timers and key rendering |
+| `runtime.js` | Git discovery and the restricted child environment |
 | `status.js` | Git subprocesses, status parsing and fetch |
 | `incoming.js` | Pinned previews and fast-forward checks |
 | `review.js`, `review/` | Local HTTP sessions and browser interface |
