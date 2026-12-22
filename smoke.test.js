@@ -47,7 +47,62 @@ for (const incoming of [false,true]) test(incoming?'Browser renders incoming com
   assert.match(stdout,/sample-project/)
   if (incoming) {
     assert.match(stdout,/Reviewed example/)
-    assert.match(stdout,/<button id="pull">Pull 1 commit/)
+    assert.match(stdout,/<button class="pull">Pull 1 commit/)
     assert.match(stdout,/Fast-forward main/)
   }
+})
+
+test('dashboard switches tabs, retains the selected file and scroll, then closes a tab', {skip:!fs.existsSync(chrome)},async t=>{
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'deck-tabs-'))
+  const plugin=path.join(dir,'plugin')
+  fs.cpSync(path.join(__dirname,'com.marlonvibes.gitstatus.sdPlugin'),plugin,{recursive:true})
+  // Run assertions inside an isolated copy of the page, without exposing test hooks in the package.
+  fs.appendFileSync(path.join(plugin,'review/app.js'),`
+    let phase=0
+    const observer=new MutationObserver(()=>{
+      const tabs=document.querySelectorAll('[role=tab]')
+      const panel=document.querySelector('main:not([hidden])')
+      if (!panel) return
+      if (phase===0 && tabs.length===2 && panel.querySelectorAll('.files button').length===2) {
+        phase=1
+        panel.querySelectorAll('.files button')[1].click()
+      } else if (phase===1 && panel.querySelector('.patch').textContent.includes('line 100')) {
+        phase=2
+        panel.querySelector('.patch').scrollTop=150
+        tabs[0].click()
+        if (!panel.hidden) return
+        tabs[1].click()
+        if (panel.hidden || panel.querySelector('.filename').textContent!=='second.txt' ||
+            panel.querySelector('.patch').scrollTop!==150) return
+        tabs[0].parentElement.querySelector('.close').click()
+      } else if (phase===2 && tabs.length===1 && tabs[0].textContent==='bravo') {
+        document.body.dataset.result='passed'
+        observer.disconnect()
+      }
+    })
+    observer.observe(document.body,{childList:true,subtree:true})
+  `)
+  const urls=[]
+  const ws={readyState:1,send:msg=>{
+    const event=JSON.parse(msg)
+    if (event.event==='openUrl') urls.push(event.payload.url)
+  }}
+  require(path.join(plugin,'plugin')).connect(ws,'demo','registerPlugin')
+  t.after(()=>{
+    ws.onclose()
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})
+  })
+  for (const name of ['alpha','bravo']) {
+    const folder=path.join(dir,name)
+    execFileSync('/usr/bin/git',['init','-q',folder],{env:{HOME:dir,PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1'}})
+    fs.writeFileSync(path.join(folder,'first.txt'),'first')
+    fs.writeFileSync(path.join(folder,'second.txt'),Array.from({length:200},(_,i)=>'line '+i).join('\n'))
+    for (const event of ['willAppear','keyDown']) await ws.onmessage({data:JSON.stringify({event,context:name,payload:{settings:{folder}}})})
+  }
+  assert.equal(urls.length,1)
+  const {stdout}=await promisify(execFile)(chrome,[
+    '--headless','--disable-background-networking','--disable-sync','--no-default-browser-check','--no-first-run',
+    '--disable-extensions','--user-data-dir='+path.join(dir,'chrome'),'--dump-dom','--virtual-time-budget=10000',urls[0]
+  ],{timeout:18000})
+  assert.ok(stdout.includes('data-result="passed"'))
 })

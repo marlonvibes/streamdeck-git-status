@@ -6,7 +6,16 @@ const {commits,patches} = require('./status')
 
 // Only the plugin can create a session. The browser never supplies a repository or a path.
 const {incoming,incomingPatch,pull}=require('./incoming')
-function reviews(open,refresh) {
+function reviews(open,refresh,idleMs=60000) {
+  const clients=new Set()
+  let secret, idle, lastOpened=0, active, newestPress=0, stopped=false
+  const send=message=>{
+    for (const client of clients) client.write(JSON.stringify(message)+'\n')
+  }
+  function armIdle() {
+    clearTimeout(idle)
+    if (!clients.size && listening && !stopped) idle=setTimeout(shutdown,idleMs)
+  }
   const sessions = new Map()
   const assets = new Map([['/','text/html'],['/app.js','text/javascript'],['/style.css','text/css']])
   let origin, listening
@@ -22,13 +31,18 @@ function reviews(open,refresh) {
     if ('http://'+req.headers.host!==origin ||
         (req.headers.origin && req.headers.origin!==origin)) return end(403)
     try {
-      const session=sessions.get(req.headers['x-review'])
+      const authorized=secret && req.headers['x-review']===secret
+      const session=authorized && sessions.get(req.headers['x-tab'])
       if (req.method==='POST') {
         if (!session || req.headers.origin!==origin || !refresh) return end(403)
-        const action=req.url.match(/^\/(pull|fetch)\/(\d+)$/)
-        if (!action || Number(action[2])!==session.version || session.busy || !session.clients.size) return end(409)
+        const action=req.url.match(/^\/(pull|fetch|close)\/(\d+)$/)
+        if (!action || Number(action[2])!==session.version || session.busy || !clients.size) return end(409)
+        if (action[1]==='close') {
+          forget(session.key)
+          return end(200)
+        }
         const version=session.version
-        const current=()=>session.version===version && sessions.get(req.headers['x-review'])===session && session.clients.size>0
+        const current=()=>session.version===version && sessions.get(session.id)===session && clients.size>0
         session.busy=true
         let error=''
         try {
@@ -38,7 +52,7 @@ function reviews(open,refresh) {
               error=e.code ? 'Git stopped the update. Check your working tree.' : e.message
             }
           }
-          if (current()) await refresh(action[1]==='fetch' || !!error)
+          if (current()) await refresh(session.key,current,action[1]==='fetch' || !!error)
           return end(error?409:200,error || (action[1]==='pull'?'Fast-forward complete.':''))
         } finally { session.busy=false }
       }
@@ -47,14 +61,22 @@ function reviews(open,refresh) {
         const file = req.url==='/'?'index.html':req.url.slice(1)
         return end(200,readFileSync(join(__dirname,'review',file)),assets.get(req.url))
       }
-      if (!session) return end(403)
+      if (!authorized) return end(403)
       if (req.url==='/events') {
+        clearTimeout(idle)
+        clients.add(res)
+        res.on('close',()=>{
+          clients.delete(res)
+          if (!clients.size) {
+            lastOpened=0
+            armIdle()
+          }
+        })
         res.writeHead(200,{'Content-Type':'application/x-ndjson'})
-        session.clients.add(res)
-        res.on('close',()=>session.clients.delete(res))
-        res.write(session.line)
+        res.write(JSON.stringify({type:'init',tabs:Array.from(sessions.values(),s=>s.snapshot),active})+'\n')
         return
       }
+      if (!session) return end(403)
       const match=req.url.match(/^\/(?:diff|incoming)\/(\d+)\/(\d+)$/)
       if (!match || Number(match[1])!==session.version) return end(409)
       const remote=req.url.startsWith('/incoming/')
@@ -66,47 +88,75 @@ function reviews(open,refresh) {
   })
   function listen() {
     if (!listening) listening=new Promise((resolve,reject)=>{
+      secret=randomBytes(32).toString('hex')
       server.once('error',reject)
       server.listen(0,'127.0.0.1',()=>{
+        server.off('error',reject)
         origin='http://127.0.0.1:'+server.address().port
         resolve()
       })
-    })
+    }).catch(error=>{ listening=null; throw error })
     return listening
   }
   function forget(key) {
-    const session=sessions.get(key.token)
-    if (!session) return
-    sessions.delete(key.token)
-    for (const res of session.clients) res.end()
+    if (!sessions.delete(key.tabId)) return
+    if (active===key.tabId) active=Array.from(sessions.keys()).at(-1)
+    send({type:'remove',id:key.tabId})
   }
-  async function show(key,cwd,data,current) {
+  function update(key,data) {
+    const session=sessions.get(key.tabId)
+    if (!session) return
+    session.snapshot.indicator={color:data.color,text:data.text,detail:data.detail}
+    send({type:'status',id:key.tabId,...session.snapshot.indicator})
+  }
+  async function show(key,cwd,data,current,order=newestPress+1) {
     const review=await incoming(cwd,data).catch(()=>({reason:'Cannot compare this upstream. Check its history and tracking settings.'}))
     const pending=await commits(cwd,data).catch(()=>null)
-    if (!current()) return
+    if (!current() || stopped) return
     await listen()
-    if (!current()) return
-    if (!key.token) key.token=randomBytes(32).toString('hex')
-    let session=sessions.get(key.token)
+    armIdle()
+    if (!current() || stopped) return
+    let session=sessions.get(key.tabId)
     if (!session) {
-      session={cwd,clients:new Set(),version:0,lastOpened:0}
-      sessions.set(key.token,session)
+      if (!order) return
+      key.tabId=randomBytes(16).toString('hex')
+      session={id:key.tabId,key,cwd,version:0}
+      sessions.set(session.id,session)
     }
     session.review=review
     const {entries,files,reason,pin}=review
     session.files=data.files
-    session.line=JSON.stringify({...data,pending,incoming:{entries,files,reason,target:pin?.target},version:++session.version,time:Date.now()})+'\n'
-    for (const res of session.clients) res.write(session.line)
-    if (!session.clients.size && Date.now()-session.lastOpened>2000) {
-      session.lastOpened=Date.now()
-      open(origin+'/#'+key.token)
+    session.snapshot={...data,id:session.id,pending,incoming:{entries,files,reason,target:pin?.target},
+      version:++session.version,time:Date.now()}
+    // Slow fetches must not steal focus from a later key press.
+    const activate=!!order && order>=newestPress
+    if (activate) {
+      newestPress=order
+      active=session.id
+    }
+    send({type:'review',tab:session.snapshot,activate})
+    if (order && !clients.size && Date.now()-lastOpened>5000) {
+      lastOpened=Date.now()
+      open(origin+'/#'+secret)
     }
   }
-  function close() {
-    for (const token of sessions.keys()) forget({token})
+  function shutdown() {
+    clearTimeout(idle)
+    sessions.clear()
+    newestPress=0
+    active=null
+    secret=null
+    lastOpened=0
+    listening=null
+    for (const client of clients) client.end()
+    clients.clear()
     server.close()
     server.closeAllConnections()
   }
-  return {show,forget,close}
+  function close() {
+    stopped=true
+    shutdown()
+  }
+  return {show,forget,update,close}
 }
 module.exports={reviews}

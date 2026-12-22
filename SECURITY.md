@@ -8,9 +8,9 @@ Local checks read working tree status. Review pages can display untracked conten
 
 ## Local review sessions
 
-Each reviewed key starts a listener on a random loopback port inside the plugin process. The review URL contains a secret in its fragment. Anyone with access to that URL on your Mac may be able to read changes or approve an update. Browser history and extensions may expose it. Exclude the address bar from screenshots.
+The first key press starts one shared listener on a random loopback port inside the plugin process. All open reviews share a dashboard session. The review URL contains a secret in its fragment. Anyone with access to that URL on your Mac may be able to read changes or approve an update. Browser history and extensions may expose it. Exclude the address bar from screenshots.
 
-Closing the browser tab disconnects the view. The listener and session remain available while the key stays active. Switching profiles, reconfiguring the key or quitting Stream Deck ends the session.
+Closing a repository tab revokes its review ID. Reconfiguring or hiding a key also removes its review. After the last browser disconnects, a 60-second grace period allows reopening the page. Once idle for that period, the listener stops and the session secret and tab snapshots are discarded. Quitting Stream Deck ends the session immediately.
 
 The plugin checks the origin and session for browser actions. Pull rechecks the branch, working tree and exact revision before a fast-forward. Git hooks, automatic stashing and recursive submodule updates are disabled for that operation. Avoid concurrent Git operations.
 

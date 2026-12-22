@@ -41,10 +41,17 @@ async function run(){
     git('push','-q','origin','preview:main')
     git('checkout','-q','main')
     git('branch','--set-upstream-to=origin/main')
-    const emit=event=>ws.onmessage({data:JSON.stringify({event,context:'demo',payload:{settings:{folder,autoFetch:true}}})})
+    const emit=(event,context='demo',dir=folder)=>ws.onmessage({data:JSON.stringify({event,context,payload:{settings:{folder:dir,autoFetch:true}}})})
+    for (const project of ['orbit-api','field-notes']) {
+      const dir=path.join(root,project)
+      git('clone','-q','-b','main',path.join(root,'origin.git'),dir)
+      if (project==='field-notes') fs.writeFileSync(path.join(dir,'draft.md'),'Ideas')
+      emit('willAppear',project,dir)
+      await emit('keyDown',project,dir)
+    }
     emit('willAppear')
     await emit('keyDown')
-    await capture('review','1220,820',ws.url)
+    await capture('review','1220,880',ws.url)
     const keys=[
       ['API',0,0,0,'#61eabb'],['WEB',3,0,0,'#ffc05b'],['DOC',0,2,0,'#8fc5ff'],
       ['LC',0,0,1,'#8fc5ff'],['APP',0,1,2,'#ff7379'],['LAB',0,null,null,'#abb5c7']

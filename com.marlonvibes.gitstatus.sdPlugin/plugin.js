@@ -41,14 +41,23 @@ function image({name,text,color,count,conflict,ahead,behind,stale,detail}) {
 
 function connect(ws,uuid,event) {
   const keys = new Map()
+  let pressOrder=0
   const send = msg => ws.send(JSON.stringify(msg))
   const open = url=>send({event:'openUrl',payload:{url}})
+  const dashboard=reviews(open,async (key,current,fetchNow)=>{
+    const updated=await status({...key.settings,autoFetch:fetchNow || key.settings.autoFetch},key.memory,fetchNow)
+    if (!current()) return
+    send({event:'setImage',context:key.context,payload:{image:image(updated),target:0}})
+    if (!updated.files) throw Error('Cannot refresh')
+    await dashboard.show(key,directory(key.settings.folder),updated,current,false)
+  })
   ws.onopen = () => send({event,uuid})
-  async function refresh(context,key,pressed=false) {
+  async function refresh(context,key,order=0) {
+    const pressed=order>0
     const current=()=>keys.get(context)===key && ws.readyState===1
     if (!current()) return
     if (key.busy) {
-      if (pressed) key.queued=true
+      if (pressed) key.queued=order
       return
     }
     key.busy=true
@@ -56,18 +65,9 @@ function connect(ws,uuid,event) {
       const result=await status(key.settings,key.memory,pressed)
       if (!current()) return
       send({event:'setImage',context,payload:{image:image(result),target:0}})
+      dashboard.update(key,result)
       if (pressed && result.files) {
-        // Each live view uses its own port so six open streams cannot exhaust
-        // the browser's connection pool for the next diff request.
-        key.review ??= reviews(open,async fetchNow=>{
-          if (!current()) return
-          const updated=await status({...key.settings,autoFetch:fetchNow || key.settings.autoFetch},key.memory,fetchNow)
-          if (!current()) return
-          send({event:'setImage',context,payload:{image:image(updated),target:0}})
-          if (!updated.files) throw Error('Cannot refresh')
-          await key.review.show(key,directory(key.settings.folder),updated,current)
-        })
-        await key.review.show(key,directory(key.settings.folder),result,current)
+        await dashboard.show(key,directory(key.settings.folder),result,current,order)
         if (current()) send({event:'showOk',context})
       } else if (pressed) send({event:'showAlert',context})
     } catch {
@@ -75,23 +75,24 @@ function connect(ws,uuid,event) {
     } finally {
       key.busy=false
       if (key.queued) {
-        key.queued=false
-        refresh(context,key,true)
+        const next=key.queued
+        key.queued=0
+        refresh(context,key,next)
       }
     }
   }
   ws.onmessage = ({data}) => {
     const {event,context,payload} = JSON.parse(data)
     const old = keys.get(context)
-    if (event==='keyDown' && old) return refresh(context,old,true)
+    if (event==='keyDown' && old) return refresh(context,old,++pressOrder)
     if (!['willAppear','didReceiveSettings','willDisappear'].includes(event)) return
     if (old) {
-      old.review?.close()
+      dashboard.forget(old)
       clearTimeout(old.timer)
       keys.delete(context)
     }
     if (event==='willAppear' || (event==='didReceiveSettings' && old)) {
-      const key = {settings:payload.settings || {},memory:{}}
+      const key = {context,settings:payload.settings || {},memory:{}}
       keys.set(context,key)
       key.timer = setTimeout(()=>refresh(context,key),event==='willAppear'?0:400)
     }
@@ -99,12 +100,9 @@ function connect(ws,uuid,event) {
   const timer = setInterval(()=>keys.forEach((key,context)=>refresh(context,key)),30000)
   ws.onclose = () => {
     clearInterval(timer)
-    for (const key of keys.values()) {
-      clearTimeout(key.timer)
-      key.review?.close()
-    }
+    for (const key of keys.values()) clearTimeout(key.timer)
     keys.clear()
-
+    dashboard.close()
   }
 }
 if (require.main === module) {

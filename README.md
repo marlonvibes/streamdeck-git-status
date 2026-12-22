@@ -30,13 +30,21 @@ You need macOS 13 or later, Stream Deck 7.1 or later with its Node 24 runtime, a
 
 **A green check uses the last available comparison.** The key checks local status every 30 seconds while visible. For fresher remote counts, turn on **Fetch upstream** to fetch when the key appears, every ten minutes while visible and on press. Other branches, stashes, ignored files and other worktrees are outside this check.
 
+## One dashboard for all your keys
+
+Press the first key to open the dashboard in your default browser. Each additional key opens a repository tab inside that page. Press a key again to select its tab and refresh the review. The browser may stay in the background.
+
+- Click a tab or focus the tab strip and use the arrow keys to switch. Each tab remembers its selected file and scroll position.
+- The colored dots track the physical keys. The review below is a snapshot, so press the key to update the file list.
+- Click **×** or press Delete on a focused tab to close that review. Press its key to bring it back.
+- After the last browser disconnects, the plugin shuts down its shared listener and clears the reviews after 60 seconds. Local key monitoring continues. The next press starts the dashboard again.
+
 ## Review before you pull
 
 Here the fictional Lunar Cafe project is one commit behind. Selecting a file shows exactly what the incoming commit changes.
 
 ![Local review of a fictional menu update, with the incoming commit, two files, a line-by-line diff and a Pull 1 commit button](docs/images/review.png)
 
-- **Press again** to refresh that key’s connected tab. Different keys open separate reviews. A background tab may stay in the background.
 - **Local files** shows staged and working tree changes separately. `??` means untracked. Select a file to read its current diff.
 - **Incoming** shows authors, dates and the combined diff from the common ancestor. Renames appear as deletions and additions. **Pending push** lists up to 100 outgoing commit subjects.
 - **Pull** updates the checked-out branch only when Git can fast-forward cleanly to the reviewed revision. The plugin checks again before and after fetching. If the branch or remote changed, review the new snapshot. Avoid switching branches while the update runs.
@@ -46,7 +54,7 @@ The plugin never stages, commits or pushes. Preview limits are 1 MiB per diff an
 
 ## Privacy and troubleshooting
 
-Each review runs locally. **Keep the review URL private.** It contains a session secret and can authorize a pull. Closing a tab leaves the listener running. Switch profiles or quit Stream Deck to end the session. See [security and data handling](SECURITY.md).
+Each review runs locally. **Keep the review URL private.** It contains a session secret and can authorize a pull. The link covers all open reviews in the dashboard. Quit Stream Deck to end the session immediately. See [security and data handling](SECURITY.md).
 
 If fetching works in Terminal but the key says **AUTH**, check whether Git can use your credential helper without a prompt. Stream Deck runs outside your login shell. Use a helper available to Git in that environment. Never paste credentials into the folder or label fields.
 

@@ -136,6 +136,21 @@ test('opt-in fetch detects drift and marks failure without merging or pushing',a
   assert.equal((await check(true)).stale,true)
   assert.equal(git('rev-parse','HEAD'),original)
 })
+function events(reader) {
+  const decoder=new TextDecoder()
+  let buffer=''
+  return async()=>{
+    while (!buffer.includes('\n')) {
+      const {value,done}=await reader.read()
+      if (done) throw Error('Dashboard disconnected')
+      buffer+=decoder.decode(value,{stream:true})
+    }
+    const newline=buffer.indexOf('\n')
+    const message=JSON.parse(buffer.slice(0,newline))
+    buffer=buffer.slice(newline+1)
+    return message
+  }
+}
 test('review opens once, streams updates, scopes file access and revokes closed keys',async t=>{
   const {folder,write}=fixture(t)
   const urls=[]
@@ -152,22 +167,22 @@ test('review opens once, streams updates, scopes file access and revokes closed 
   assert.equal((await fetch(url.origin+'/events',{headers:{...headers,Origin:'https://example.com'}})).status,403)
   assert.equal((await get('/')).status,200)
   const stream=(await get('/events')).body.getReader()
-  const next=async()=>JSON.parse(new TextDecoder().decode((await stream.read()).value))
-  assert.equal((await next()).count,1)
+  const next=events(stream)
+  const init=await next()
+  assert.equal(init.tabs[0].count,1)
+  headers['X-Tab']=init.active
   assert.match(await (await get('/diff/1/0')).text(),/review this/)
   assert.equal((await get('/diff/1/3')).status,404)
   write('another','more')
   await show()
-  assert.equal((await next()).count,2)
+  assert.equal((await next()).tab.count,2)
   assert.equal(urls.length,1)
   assert.equal((await get('/diff/1/0')).status,409)
   server.forget(key)
-  assert.equal((await stream.read()).done,true)
+  assert.equal((await next()).type,'remove')
   assert.equal((await get('/diff/2/0')).status,403)
 })
-test('six independent keys refresh existing reviews and release listeners',async t=>{
-  const {folder,write}=fixture(t)
-  write('demo file','change')
+test('six keys share one launch, port and stream, with isolated file lists',async t=>{
   const urls=[]
   const ws={readyState:1,send:raw=>{
     const msg=JSON.parse(raw)
@@ -175,25 +190,74 @@ test('six independent keys refresh existing reviews and release listeners',async
   }}
   connect(ws,'demo','registerPlugin')
   t.after(()=>ws.onclose())
-  const emit=(event,context)=>ws.onmessage({data:JSON.stringify({event,context,payload:{settings:{folder}}})})
-  const contexts=['a','b','c','d','e','f']
-  await Promise.all(contexts.map(async context=>{
-    emit('willAppear',context)
-    await emit('keyDown',context)
+  const repos=Array.from({length:6},(_,i)=>{
+    const {folder,write}=fixture(t)
+    write('demo file','unique-'+i)
+    return {folder,label:'K'+i}
+  })
+  const emit=(event,i)=>ws.onmessage({data:JSON.stringify({event,context:'key'+i,payload:{settings:repos[i]}})})
+  await Promise.all(repos.map(async (_,i)=>{
+    emit('willAppear',i)
+    await emit('keyDown',i)
   }))
-  assert.equal(new Set(urls.map(url=>url.origin)).size,6)
-  const readers=await Promise.all(urls.map(async url=>{
-    const headers={'X-Review':url.hash.slice(1)}
-    const reader=(await fetch(url.origin+'/events',{headers})).body.getReader()
-    await reader.read()
-    assert.equal((await fetch(url.origin+'/diff/1/0',{headers})).status,200)
-    return reader
-  }))
-  await Promise.all(contexts.map(context=>emit('keyDown',context)))
-  assert.equal(urls.length,6)
-  for (const reader of readers) assert.match(new TextDecoder().decode((await reader.read()).value),/"version":2/)
-  for (const context of contexts) emit('willDisappear',context)
-  for (const reader of readers) await reader.cancel()
+  assert.equal(urls.length,1)
+  const [url]=urls
+  const headers={'X-Review':url.hash.slice(1),Origin:url.origin}
+  const reader=(await fetch(url.origin+'/events',{headers})).body.getReader()
+  const next=events(reader)
+  const {tabs,active}=await next()
+  assert.equal(tabs.find(tab=>tab.id===active).name,'K5')
+  assert.equal(tabs.length,6)
+  assert.equal(new Set(tabs.map(tab=>tab.id)).size,6)
+  for (const tab of tabs) {
+    const response=await fetch(url.origin+'/diff/1/0',{headers:{...headers,'X-Tab':tab.id}})
+    assert.match(await response.text(),new RegExp('unique-'+tab.name.slice(1)))
+  }
+  await emit('keyDown',2)
+  assert.equal((await next()).type,'status')
+  const {tab}=await next()
+  assert.equal(tab.version,2)
+  assert.equal(tab.id,tabs.find(t=>t.name==='K2').id)
+  const scoped={...headers,'X-Tab':tab.id}
+  assert.equal((await fetch(url.origin+'/close/2',{method:'POST',headers:scoped})).status,200)
+  assert.equal((await next()).id,tab.id)
+  assert.equal((await fetch(url.origin+'/diff/2/0',{headers:scoped})).status,403)
+  await emit('keyDown',2)
+  assert.notEqual((await next()).tab.id,tab.id)
+  assert.equal(urls.length,1)
+  for (const i of repos.keys()) emit('willDisappear',i)
+  await reader.cancel()
+})
+
+test('dashboard stays open for viewers, shuts down when idle and restarts with a new secret',async t=>{
+  const {folder}=fixture(t)
+  const urls=[]
+  const server=reviews(url=>urls.push(new URL(url)),null,160)
+  t.after(()=>server.close())
+  const key={}
+  const show=async()=>server.show(key,folder,await status({folder}),()=>true)
+  await show()
+  const url=urls[0]
+  const headers={'X-Review':url.hash.slice(1)}
+  const stream=async()=>(await fetch(url.origin+'/events',{headers})).body.getReader()
+  const first=await stream()
+  const second=await stream()
+  await first.cancel()
+  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+  await delay(240)
+  assert.equal((await fetch(url.origin)).status,200)
+  await second.cancel()
+  await delay(50)
+  const third=await stream()
+  await delay(220)
+  assert.equal((await fetch(url.origin)).status,200)
+  await third.cancel()
+  await delay(300)
+  await assert.rejects(fetch(url.origin))
+  await show()
+  assert.equal(urls.length,2)
+  assert.notEqual(urls[1].hash,url.hash)
+  assert.equal((await fetch(urls[1].origin+'/events',{headers})).status,403)
 })
 
 const {incoming,pull}=require('./com.marlonvibes.gitstatus.sdPlugin/incoming')
@@ -227,8 +291,9 @@ test('review displays pinned incoming changes and applies a single approved fast
   const get=route=>fetch(url.origin+route,{headers})
   const post=(route,h=headers)=>fetch(url.origin+route,{headers:h,method:'POST'})
   const reader=(await get('/events')).body.getReader()
-  const next=async()=>JSON.parse(new TextDecoder().decode((await reader.read()).value))
-  const data=await next()
+  const next=events(reader)
+  const data=(await next()).tabs[0]
+  headers['X-Tab']=data.id
   assert.equal(data.incoming.reason,'')
   assert.equal(data.incoming.target,target)
   assert.equal(data.incoming.entries[0].author,'Example')
@@ -241,7 +306,7 @@ test('review displays pinned incoming changes and applies a single approved fast
   assert.equal(git('rev-parse','HEAD').trim(),head)
   const responses=await Promise.all([post('/pull/1'),post('/pull/1')])
   assert.deepEqual(responses.map(r=>r.status).sort(),[200,409])
-  const updated=await next()
+  const updated=(await next()).tab
   assert.equal(updated.behind,0)
   assert.equal(updated.count,0)
   assert.equal(git('rev-parse','HEAD').trim(),target)

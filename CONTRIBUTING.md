@@ -12,7 +12,7 @@ node --test test.js smoke.test.js
 
 The tests use disposable working trees and local bare remotes. The browser checks run in an isolated Chrome profile and skip if Chrome is unavailable. Before submitting browser changes, run them with Google Chrome installed and confirm they passed.
 
-For a hardware trial, [build a package](README.md#build-the-package) and install it yourself. A package with the same plugin ID updates your existing installation. Use a disposable checkout, configure a key, change one untracked file and verify the count. Press twice and check that the same tab refreshes. Compare an incoming diff with Git before testing Pull.
+For a hardware trial, [build a package](README.md#build-the-package) and install it yourself. A package with the same plugin ID updates your existing installation. Use a disposable checkout, configure a key, change one untracked file and verify the count. Press two keys and verify they share a browser page. Press the first key again and check that its tab is selected and refreshed. Compare an incoming diff with Git before testing Pull.
 
 ## Where to make changes
 
