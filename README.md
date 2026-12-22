@@ -1,48 +1,63 @@
 # Git Status for Stream Deck
 
-One visible key per Git working tree. Press a key to review incoming commits, local changes and pending pushes in your browser. The plugin runs inside Stream Deck on macOS and requires Stream Deck 7.1 or later, Node 24 supplied by Stream Deck, and Git at /usr/bin/git.
+Before you close your laptop, glance at your Stream Deck. Which repo has uncommitted files? Did you push the docs? Is there anything new to pull?
 
-## Install or update
+Give each working tree a key. Press it to see the files, diffs and commits behind the count.
 
-Open the packaged GitStatus-0.3.0.streamDeckPlugin file with Stream Deck. Approve the update. The action ID and existing folder and label settings are unchanged. For a new key, drag **Git Status → Repository** onto a key. Enter an absolute working tree root or a path starting with `~/`. Use trusted repositories only. Stream Deck stores paths in profiles, so review them before sharing.
+![Six example keys showing a clean branch, three changed files, two commits to push, one incoming commit, diverged history and a missing upstream](docs/images/keys.png)
 
-Automatic short names are on by default. A multiword folder like `sample-project` becomes **SP**. Single words use the first four uppercase characters. Turn off automatic shortening to use the folder name. A display name override always wins. Clear the override to restore the automatic label. Long names are abbreviated on the key.
+## Set up your first key
+
+You need macOS 13 or later, Stream Deck 7.1 or later with its Node 24 runtime, and working Git at `/usr/bin/git`. The plugin has no npm dependencies.
+
+1. Open a trusted `.streamDeckPlugin` package and approve installation in Stream Deck. If you have the source, [build the package](#build-the-package) first.
+2. Drag **Git Status → Repository** to an empty key.
+3. Enter the root of a trusted Git checkout, for example `~/Developer/lunar-cafe`. Use a separate key for each worktree.
+4. The example folder becomes **LC**. Set **Display name override** to choose your own label. Clear it to go back to automatic naming.
+5. Press the key. Your default browser opens a local review. Select **Fetch now** to check the remote without changing local files.
 
 ## Read the key
 
-- Green check mark means no local files changed and the checked-out branch matches its locally known upstream.
-- Amber shows the changed file count. Staged and unstaged changes to the same file count once. Untracked files count individually.
-- Blue shows the number of commits to push or behind. Red indicates conflicts or diverged history. Up and down arrows show ahead and behind counts together.
-- NO TRACK means there is no usable upstream comparison. AUTH indicates an authentication failure. STALE means the optional fetch failed. SET and ERR indicate an empty or unavailable path.
+| Key | What it means |
+| --- | --- |
+| Green ✓ | The working tree is clean and the current branch matches its last known upstream. |
+| Amber FILES | Changed files, including untracked files. A file with both staged and unstaged edits counts once. |
+| Blue TO PUSH or BEHIND | Commits waiting to go out or come in. |
+| Red ! or CONFLICT | History diverged or Git has unresolved conflicts. ↑ means ahead and ↓ means behind. |
+| NO TRACK or DETACHED | Git has no usable upstream comparison for this checkout. |
+| AUTH or STALE | Fetch failed. The review explains what to check. |
+| SET or ERR | Choose a folder or verify its path and Git access. |
 
-Counts apply to the selected working tree and its checked-out branch. Other branches, stashes, ignored files and separate worktrees require separate checks. A clean key cannot establish that all work is backed up.
+**A green check uses the last available comparison.** The key checks local status every 30 seconds while visible. For fresher remote counts, turn on **Fetch upstream** to fetch when the key appears, every ten minutes while visible and on press. Other branches, stashes, ignored files and other worktrees are outside this check.
 
-## Review
+## Review before you pull
 
-Press once to open the local page. Press again to update the connected tab. A background tab may stay in the background. Close the tab to open a new one on the next press. Switching profiles, changing settings or quitting Stream Deck disconnects the session.
+Here the fictional Lunar Cafe project is one commit behind. Selecting a file shows exactly what the incoming commit changes.
 
-The file list is a snapshot. Select a file to read its current diff. The two status characters describe the index and working tree; ?? means untracked. Diffs are limited to 1 MiB and 4,000 visible lines per section. The pending list shows up to 100 outgoing commit subjects. The page never stages, commits or pushes. Copy review prompt puts instructions and the repository and branch names on the clipboard. Review the text before sharing it with a tool.
+![Local review of a fictional menu update, with the incoming commit, two files, a line-by-line diff and a Pull 1 commit button](docs/images/review.png)
 
-Each key opens a loopback-only server on demand using a random port and a secret in the URL fragment. Keep review URLs private. No analytics, external assets or AI requests. Browser history and extensions may have access to local review pages. Files can contain sensitive data.
+- **Press again** to refresh that key’s connected tab. Different keys open separate reviews. A background tab may stay in the background.
+- **Local files** shows staged and working tree changes separately. `??` means untracked. Select a file to read its current diff.
+- **Incoming** shows authors, dates and the combined diff from the common ancestor. Renames appear as deletions and additions. **Pending push** lists up to 100 outgoing commit subjects.
+- **Pull** updates the checked-out branch only when Git can fast-forward cleanly to the reviewed revision. The plugin checks again before and after fetching. If the branch or remote changed, review the new snapshot. Avoid switching branches while the update runs.
+- **Copy review prompt** copies instructions and the repository and branch names. You decide whether to share them. No AI account is needed.
 
-## Review and pull
+The plugin never stages, commits or pushes. Preview limits are 1 MiB per diff and 4,000 displayed lines per section. Use Git directly for larger changes.
 
-1. Press the key. If automatic fetching is off, choose **Fetch now** to check upstream. Fetching alone leaves local files untouched.
-2. Check the incoming authors, dates, subjects and combined file diffs. The preview compares the common ancestor against the exact upstream commit. A rename appears as a deletion and an addition.
-3. Choose **Pull** only if you want to update the checked-out branch. A click authorizes a fast-forward to the displayed revision. The plugin checks again before and after a fresh fetch. It refuses to proceed on local changes (including untracked files), divergence, a changed revision, missing upstream, failed fetch or an in-progress Git operation. If something changed, review the new snapshot.
+## Privacy and troubleshooting
 
-Only the browser action can update local files. It runs Git with hooks disabled, without auto-stashing or recursive submodule updates. Avoid concurrent branch switches while Git runs. The page and key refresh after the update. A review URL grants access to this operation, so do not share it.
+Each review runs locally. **Keep the review URL private.** It contains a session secret and can authorize a pull. Closing a tab leaves the listener running. Switch profiles or quit Stream Deck to end the session. See [security and data handling](SECURITY.md).
 
-## Remote status
+If fetching works in Terminal but the key says **AUTH**, check whether Git can use your credential helper without a prompt. Stream Deck runs outside your login shell. Use a helper available to Git in that environment. Never paste credentials into the folder or label fields.
 
-Local status refreshes every 30 seconds while visible. By default the upstream comparison uses the last available tracking reference. Enable **Fetch upstream** per key for a non-interactive attempt on first display, every ten minutes while visible and on press. This contacts the configured remote and updates its tracking ref, without merging or pushing. Some credential helpers may require a separate manual fetch. A failed fetch leaves the cached counts visible with a warning.
+## Build the package
 
-## Development
-
-Use Node 24 to run `node --test test.js smoke.test.js`. Tests use disposable repositories, including a local bare remote. The browser test uses an isolated Chrome profile and skips when Google Chrome is unavailable. Package from the project root using a fresh output filename.
+From the repository root, create a fresh archive of the tracked plugin files. This packages the committed version and excludes tests, screenshots and local settings.
 
 ```sh
-zip -Xqr GitStatus-0.3.0.streamDeckPlugin com.marlonvibes.gitstatus.sdPlugin
+git archive --format=zip --output=GitStatus.streamDeckPlugin HEAD com.marlonvibes.gitstatus.sdPlugin
+unzip -t GitStatus.streamDeckPlugin
+open GitStatus.streamDeckPlugin
 ```
 
-For a hardware check, compare a clean tracked repository against a modified one. Press each key and inspect its diff or clean state. Change a short name and press again to verify settings persist and repeated presses refresh a single tab.
+[Contributing and testing](CONTRIBUTING.md) · [Agent guide](AGENTS.md)
