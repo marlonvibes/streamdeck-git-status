@@ -9,11 +9,12 @@ const {git:program,env}=runtime()
 function parse(output) {
   const files = []
   let conflict = false, tracking = 'No upstream', branch = '', upstream = ''
-  let ahead = null, behind = null
+  let oid = '', ahead = null, behind = null
   const records = output.split('\0')
   for (let i=0; i<records.length; i++) {
     const record = records[i]
     if (!record) continue
+    if (record.startsWith('# branch.oid ')) oid=record.slice(13)
     if (record.startsWith('# branch.head ')) {
       branch = record.slice(14)
       if (branch === '(detached)') tracking = 'Detached'
@@ -34,7 +35,7 @@ function parse(output) {
     if (record[0] === 'u') conflict = true
     files.push({name,xy,original:record[0] === '2' ? records[++i] : undefined})
   }
-  return {count:files.length, files, conflict, tracking, branch, upstream, ahead, behind}
+  return {oid,count:files.length, files, conflict, tracking, branch, upstream, ahead, behind}
 }
 
 function directory(folder='') {
@@ -73,10 +74,22 @@ async function remoteInfo(cwd,branch) {
       !dest.startsWith('refs/remotes/')) throw Error('No remote tracking branch')
   return {remote,source,dest}
 }
-async function updateRemote(cwd,branch) {
-  const {remote,source,dest}=await remoteInfo(cwd,branch)
-  await git(cwd,['fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head',
+async function updateRemote(cwd,branch,tracking,pinResult=false) {
+  const {remote,source,dest}=tracking || await remoteInfo(cwd,branch)
+  // A symbolic tracking ref could redirect fetch into another branch.
+  const symbolic=await git(cwd,['symbolic-ref','-q',dest]).catch(error=>{
+    if (error.code!==1) throw error
+  })
+  if (symbolic) throw Error('Symbolic fetch destination')
+  const output=await git(cwd,['fetch',...(pinResult?['--porcelain','--verbose']:[]),
+    '--no-tags','--no-recurse-submodules','--no-write-fetch-head',
     '--no-auto-maintenance','--refmap=','--',remote,'+'+source+':'+dest],{fetch:true})
+  if (pinResult) {
+    // Porcelain starts with a one-character flag (possibly a space).
+    const [old,target,ref,...extra]=output.slice(1).trim().split(/\s+/)
+    if (!old || ref!==dest || extra.length || !/^[a-f0-9]+$/.test(target)) throw Error('Unexpected fetch result')
+    return target
+  }
 }
 
 async function status({folder='',label='',short=true,autoFetch=false},memory={},force=false) {

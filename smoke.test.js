@@ -6,7 +6,7 @@ const {promisify}=require('node:util')
 const assert=require('node:assert/strict')
 const {connect}=require('./com.marlonvibes.gitstatus.sdPlugin/plugin')
 const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-for (const incoming of [false,true]) test(incoming?'Browser renders incoming commit and diff':'Stream Deck event through browser rendering', {skip:!fs.existsSync(chrome)}, async t=>{
+for (const incoming of [false,true]) test(incoming?'Browser renders incoming commit and diff':'Stream Deck event through browser rendering', {skip:process.env.SKIP_BROWSER==='1' || !fs.existsSync(chrome)}, async t=>{
   const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'deck-ui-'))
   const folder=path.join(dir,'sample-project')
   fs.mkdirSync(folder)
@@ -36,7 +36,8 @@ for (const incoming of [false,true]) test(incoming?'Browser renders incoming com
   })
   const emit=event=>ws.onmessage({data:JSON.stringify({event,context:'key',payload:{settings:{folder,autoFetch:incoming}}})})
   emit('willAppear')
-  await emit('keyDown')
+  emit('keyDown')
+  await emit('keyUp')
   const url=sent.find(msg=>msg.event==='openUrl').payload.url
   const {stdout}=await promisify(execFile)(chrome,[
     '--headless','--disable-background-networking','--disable-sync','--no-default-browser-check','--no-first-run',
@@ -52,7 +53,7 @@ for (const incoming of [false,true]) test(incoming?'Browser renders incoming com
   }
 })
 
-test('dashboard switches tabs, retains the selected file and scroll, then closes a tab', {skip:!fs.existsSync(chrome)},async t=>{
+test('dashboard switches tabs, retains the selected file and scroll, then closes a tab', {skip:process.env.SKIP_BROWSER==='1' || !fs.existsSync(chrome)},async t=>{
   const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'deck-tabs-'))
   const plugin=path.join(dir,'plugin')
   fs.cpSync(path.join(__dirname,'com.marlonvibes.gitstatus.sdPlugin'),plugin,{recursive:true})
@@ -97,7 +98,7 @@ test('dashboard switches tabs, retains the selected file and scroll, then closes
     execFileSync('/usr/bin/git',['init','-q',folder],{env:{HOME:dir,PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1'}})
     fs.writeFileSync(path.join(folder,'first.txt'),'first')
     fs.writeFileSync(path.join(folder,'second.txt'),Array.from({length:200},(_,i)=>'line '+i).join('\n'))
-    for (const event of ['willAppear','keyDown']) await ws.onmessage({data:JSON.stringify({event,context:name,payload:{settings:{folder}}})})
+    for (const event of ['willAppear','keyDown','keyUp']) await ws.onmessage({data:JSON.stringify({event,context:name,payload:{settings:{folder}}})})
   }
   assert.equal(urls.length,1)
   const {stdout}=await promisify(execFile)(chrome,[

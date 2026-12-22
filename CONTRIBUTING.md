@@ -10,7 +10,7 @@ Use macOS, Git at `/usr/bin/git` and Node 24. No package install is required. Fr
 node --test test.js smoke.test.js
 ```
 
-The tests use disposable working trees and local bare remotes. The browser checks run in an isolated Chrome profile and skip if Chrome is unavailable. Before submitting browser changes, run them with Google Chrome installed and confirm they passed.
+Set `SKIP_BROWSER=1` to skip all Chrome launches when testing without a browser. The tests use disposable working trees and local bare remotes. The browser checks run in an isolated Chrome profile and skip if Chrome is unavailable. Before submitting browser changes, run them with Google Chrome installed and confirm they passed.
 
 Windows search paths have fixture tests only. Keep the manifest macOS-only until Git for Windows, credentials, key events, diffs and reviewed pulls have been tested on a Windows machine.
 

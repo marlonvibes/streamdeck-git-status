@@ -1,8 +1,9 @@
+const {keyPull}=require('./incoming')
 const {status,directory} = require('./status')
 const {reviews} = require('./review')
 const escapeText = text => text.replace(/[\x00-\x1f]/g,'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 
-function image({name,text,color,count,conflict,ahead,behind,stale,detail}) {
+function image({name,text,color,count,conflict,ahead,behind,stale,detail},notice) {
   const chars=Array.from(name)
   const title=chars.length>10 ? chars.slice(0,9).join('')+'…' : name
   const width=Array.from(title).reduce((total,c)=>{
@@ -28,6 +29,12 @@ function image({name,text,color,count,conflict,ahead,behind,stale,detail}) {
   else if (ahead) foot=count?'↑'+number(ahead)+' PUSH':'TO PUSH'
   else if (behind) foot=count?'↓'+number(behind)+' BEHIND':'BEHIND'
   else if (count) foot=count===1?'FILE':'FILES'
+  if (notice) {
+    const ok=notice==='PULLED' || notice==='UP TO DATE'
+    color=ok?'#61eabb':'#ffc05b'
+    main=ok?'✓':'!'
+    foot=notice
+  }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144">
   <rect width="144" height="144" fill="#09121d"/>
   <rect width="144" height="55" fill="${color}"/>
@@ -40,7 +47,7 @@ function image({name,text,color,count,conflict,ahead,behind,stale,detail}) {
   return 'data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64')
 }
 
-function connect(ws,uuid,event) {
+function connect(ws,uuid,event,clock=()=>performance.now()) {
   const keys = new Map()
   let pressOrder=0
   const send = msg => ws.send(JSON.stringify(msg))
@@ -53,43 +60,84 @@ function connect(ws,uuid,event) {
     await dashboard.show(key,directory(key.settings.folder),updated,current,false)
   })
   ws.onopen = () => send({event,uuid})
-  async function refresh(context,key,order=0) {
-    const pressed=order>0
+  async function refresh(context,key,action='monitor',order=0) {
     const current=()=>keys.get(context)===key && ws.readyState===1
     if (!current()) return
     if (key.busy) {
-      if (pressed) key.queued=order
+      if (action==='review') {
+        key.queuedReview=order
+        return
+      }
+      // Never replay an approval later against a potentially different state.
+      if (action!=='monitor') send({event:'showAlert',context})
       return
     }
     key.busy=true
+    clearTimeout(key.notice)
+    const paint=(result,notice)=>send({event:'setImage',context,payload:{image:image(result,notice),target:0}})
     try {
-      const result=await status(key.settings,key.memory,pressed)
+      let notice
+      if (action==='pull') {
+        try { notice=await keyPull(directory(key.settings.folder),current) }
+        catch { notice='FAILED' }
+        if (!current()) return
+        key.memory={}
+      }
+      const autoFetch=action==='fetch' || (['monitor','review'].includes(action) && key.settings.autoFetch)
+      const result=await status({...key.settings,autoFetch},key.memory,action==='review' || action==='fetch')
       if (!current()) return
-      send({event:'setImage',context,payload:{image:image(result),target:0}})
+      paint(result,notice)
       dashboard.update(key,result)
-      if (pressed && result.files) {
+      if (notice) {
+        key.notice=setTimeout(()=>{ if (current()) paint(result) },2500)
+      } else if (action==='review' && result.files) {
         await dashboard.show(key,directory(key.settings.folder),result,current,order)
-        if (current()) send({event:'showOk',context})
-      } else if (pressed) send({event:'showAlert',context})
+      }
+      if (!notice && action!=='monitor' && current()) {
+        const ok=result.files && (action!=='fetch' || result.checked)
+        send({event:ok?'showOk':'showAlert',context})
+      }
     } catch {
       if (current()) send({event:'showAlert',context})
     } finally {
       key.busy=false
-      if (key.queued) {
-        const next=key.queued
-        key.queued=0
-        refresh(context,key,next)
+      if (key.queuedReview) {
+        const next=key.queuedReview
+        delete key.queuedReview
+        return refresh(context,key,'review',next)
       }
     }
   }
   ws.onmessage = ({data}) => {
     const {event,context,payload} = JSON.parse(data)
     const old = keys.get(context)
-    if (event==='keyDown' && old) return refresh(context,old,++pressOrder)
+    if (old && (event==='keyDown' || event==='keyUp')) {
+      const settings=payload?.settings
+      // An approval needs a physical gesture and consistent key settings.
+      const changed=['folder','shortAction','longAction'].some(k=>settings?.[k]!==old.settings[k])
+      if (payload?.isInMultiAction || changed) {
+        delete old.down
+        return
+      }
+    }
+    if (event==='keyDown' && old) {
+      // A missing release must never turn the next tap into a long approval.
+      old.down=old.down===undefined ? clock() : null
+      return
+    }
+    if (event==='keyUp' && old && old.down!==undefined) {
+      const elapsed=old.down===null ? -1 : clock()-old.down
+      delete old.down
+      if (elapsed<0 || elapsed>15000) return
+      const action=old.settings[elapsed>=700?'longAction':'shortAction'] ?? 'review'
+      if (!['review','pull','refresh','fetch'].includes(action)) return
+      return refresh(context,old,action,++pressOrder)
+    }
     if (!['willAppear','didReceiveSettings','willDisappear'].includes(event)) return
     if (old) {
       dashboard.forget(old)
       clearTimeout(old.timer)
+      clearTimeout(old.notice)
       keys.delete(context)
     }
     if (event==='willAppear' || (event==='didReceiveSettings' && old)) {
@@ -101,7 +149,7 @@ function connect(ws,uuid,event) {
   const timer = setInterval(()=>keys.forEach((key,context)=>refresh(context,key)),30000)
   ws.onclose = () => {
     clearInterval(timer)
-    for (const key of keys.values()) clearTimeout(key.timer)
+    for (const key of keys.values()) { clearTimeout(key.timer); clearTimeout(key.notice) }
     keys.clear()
     dashboard.close()
   }

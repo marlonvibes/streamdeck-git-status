@@ -1,6 +1,6 @@
 {
   "Name":"Git Status", "UUID":"com.marlonvibes.gitstatus",
-  "Author":"marlonvibes", "Version":"0.4.1.0", "SDKVersion":2,
+  "Author":"marlonvibes", "Version":"0.5.0.0", "SDKVersion":2,
   "Description":"Local Git status for one working tree per key.",
   "CodePath":"plugin.js", "Nodejs":{"Version":"24"},
   "OS":[{"Platform":"mac","MinimumVersion":"13"}],
@@ -10,7 +10,7 @@
     "Name":"Repository", "UUID":"com.marlonvibes.gitstatus.repository",
     "Icon":"git", "States":[{"Image":"git","ShowTitle":false}],
     "Controllers":["Keypad"], "UserTitleEnabled":false,
-    "Tooltip":"Count changes and show upstream status. Press to review incoming and outgoing changes.",
+    "Tooltip":"Count changes and show upstream status. Configure short and long presses to review, pull, refresh or fetch.",
     "PropertyInspectorPath":"settings.html"
   }]
 }

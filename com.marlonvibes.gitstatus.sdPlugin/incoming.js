@@ -1,6 +1,6 @@
 const {git,inspect,remoteInfo,updateRemote,fetchProblem}=require('./status')
-const {existsSync}=require('node:fs')
-const {join}=require('node:path')
+const {realpathSync,statSync}=require('node:fs')
+const {join,isAbsolute}=require('node:path')
 
 async function snapshot(cwd,branch) {
   const {remote,source,dest}=await remoteInfo(cwd,branch)
@@ -11,7 +11,10 @@ async function snapshot(cwd,branch) {
 async function inProgress(cwd) {
   const dir=(await git(cwd,['rev-parse','--absolute-git-dir'])).trimEnd()
   return ['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-apply','rebase-merge','sequencer','BISECT_LOG','index.lock']
-    .some(name=>existsSync(join(dir,name)))
+    .some(name=>{
+      try { statSync(join(dir,name)); return true }
+      catch (error) { if (error.code!=='ENOENT') throw error; return false }
+    })
 }
 async function incoming(cwd,data) {
   if (!data.upstream) return {reason:'No upstream configured.'}
@@ -41,27 +44,59 @@ async function incomingPatch(cwd,review,file) {
     review.base,review.pin.target,'--',file.name],{patch:true})]]
 }
 const active=new Set()
-async function pull(cwd,review,current) {
-  if (!review?.pin || review.reason || active.has(cwd)) throw Error('Pull unavailable. Refresh the review.')
-  active.add(cwd)
-  try {
-    const pin=review.pin
-    async function check() {
-      const now=await inspect(cwd)
-      if (now.count || now.branch!==pin.branch || now.ahead!==0 || !now.behind || await inProgress(cwd))
-        throw Error('Working tree or branch changed. Review again.')
-      if (JSON.stringify(await snapshot(cwd,now.branch))!==JSON.stringify(pin) || !current())
-        throw Error('Revision changed. Review the latest changes before pulling.')
-    }
-    await check()
-    try { await updateRemote(cwd,pin.branch) }
-    catch (e) { throw Error(fetchProblem(e)) }
-    await check()
-    // Never pass a moving branch name to the operation that updates files.
-    await git(cwd,['-c','submodule.recurse=false','merge','--ff-only','--no-autostash',
-      '--no-overwrite-ignore','--no-edit',pin.target])
-    if ((await git(cwd,['rev-parse','HEAD'])).trim()!==pin.target)
-      throw Error('HEAD changed. Check the repository.')
-  } finally { active.delete(cwd) }
+async function exclusive(cwd,run) {
+  const root=realpathSync(cwd)
+  if (active.has(root)) throw Error('Pull already running.')
+  active.add(root)
+  try { return await run(root) }
+  finally { active.delete(root) }
 }
-module.exports={incoming,incomingPatch,pull}
+async function check(cwd,pin,current) {
+  const now=await inspect(cwd)
+  if (now.count || now.branch!==pin.branch || now.ahead!==0 || !now.behind || await inProgress(cwd))
+    throw Error('Working tree or branch changed. Review again.')
+  if (now.oid!==pin.head || JSON.stringify(await snapshot(cwd,now.branch))!==JSON.stringify(pin) ||
+      (await git(cwd,['symbolic-ref','HEAD'])).trim()!=='refs/heads/'+pin.branch || !current())
+    throw Error('Revision changed. Review the latest changes before pulling.')
+}
+async function fastForward(cwd,pin,current) {
+  await check(cwd,pin,current)
+  // Never pass a moving branch name to the operation that updates files.
+  await git(cwd,['-c','submodule.recurse=false','merge','--ff-only','--no-autostash',
+    '--no-squash','--no-overwrite-ignore','--no-edit',pin.target])
+  const after=await inspect(cwd)
+  if (after.oid!==pin.target || after.branch!==pin.branch)
+    throw Error('HEAD changed. Check the repository.')
+}
+async function pull(cwd,review,current) {
+  if (!review?.pin || review.reason) throw Error('Pull unavailable. Refresh the review.')
+  return exclusive(cwd,async root=>{
+    const pin=review.pin
+    await check(root,pin,current)
+    try { await updateRemote(root,pin.branch,pin) }
+    catch (e) { throw Error(fetchProblem(e)) }
+    await fastForward(root,pin,current)
+  })
+}
+
+// A configured gesture approves the tip fetched now. Browser approvals stay
+// bound to the previously displayed tip, even if the remote advances.
+async function keyPull(cwd,current) {
+  if (!isAbsolute(cwd)) throw Error('Invalid root')
+  return exclusive(cwd,async root=>{
+    const {branch,oid:head,count,upstream}=await inspect(root)
+    if (count || !upstream || !branch || branch==='(detached)' || await inProgress(root)) return 'SKIPPED'
+    const tracking=await remoteInfo(root,branch)
+    if (!current()) return 'SKIPPED'
+    const fetched=await updateRemote(root,branch,tracking,true)
+    const pin=await snapshot(root,branch)
+    const now=await inspect(root)
+    if (pin.target!==fetched || pin.head!==head || now.oid!==head || now.branch!==branch || now.count ||
+        Object.keys(tracking).some(k=>pin[k]!==tracking[k]) || !current()) return 'SKIPPED'
+    if (pin.target===head) return 'UP TO DATE'
+    if (now.ahead!==0 || !now.behind) return 'SKIPPED'
+    await fastForward(root,pin,current)
+    return 'PULLED'
+  })
+}
+module.exports={incoming,incomingPatch,pull,keyPull}

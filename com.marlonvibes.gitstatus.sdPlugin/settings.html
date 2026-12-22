@@ -2,25 +2,38 @@
 <meta charset="utf-8">
 <style>
 body{font:13px -apple-system,sans-serif;background:#2d2d2d;color:#ddd;margin:12px}
-input[type=text]{display:block;width:100%;box-sizing:border-box;background:#414141;color:white;border:1px solid #666;padding:7px;margin:6px 0 12px;border-radius:4px}
+input[type=text],select{display:block;width:100%;box-sizing:border-box;background:#414141;color:white;border:1px solid #666;padding:7px;margin:6px 0 12px;border-radius:4px}
 p{color:#bbb;line-height:1.45}label{display:block;margin-bottom:12px}input{vertical-align:middle}
 </style>
 <label>Repository or worktree root<input type="text" id="folder" placeholder="~/Developer/example" spellcheck="false" disabled></label>
 <label><input type="checkbox" id="short" disabled> Use automatic short name</label>
 <label>Display name override<input type="text" id="label" maxlength="10" disabled></label>
-<label><input type="checkbox" id="autoFetch" disabled> Fetch upstream every 10 min and on press</label>
-<p>Local status refreshes every 30 seconds. Press to review in your browser. Fetch updates the remote tracking branch only. With this off, choose Fetch now in the review. Only Pull updates local files.</p>
+<label><input type="checkbox" id="autoFetch" disabled> Fetch upstream every 10 min and on review</label>
+<label>Short press<select id="shortAction" disabled></select></label>
+<label>Long press (700 ms)<select id="longAction" disabled></select></label>
+<p>Release to act. Safe pull approves an immediate fast-forward without browser review. It fetches even with automatic fetch off and requires a clean working tree. Refresh checks local status only.</p>
 <script>
 function connectElgatoStreamDeckSocket(port, uuid, event, info, actionInfo) {
   const ws = new WebSocket('ws://127.0.0.1:' + port)
   const {action,payload} = JSON.parse(actionInfo)
   const [folder,short,label,autoFetch] = ['folder','short','label','autoFetch'].map(id=>document.getElementById(id))
+  const actions=['shortAction','longAction'].map(id=>document.getElementById(id))
+  for (const select of actions) {
+    for (const [value,name] of Object.entries({review:'Open shared review',pull:'Safe pull',refresh:'Refresh',fetch:'Fetch',none:'None'}))
+      select.add(new Option(name,value))
+  }
+  let saved
   function preview() {
     const base=folder.value.trim().split('/').filter(Boolean).pop() || 'Git'
     const words=base.split(/[-_.\s]+/).filter(Boolean)
     label.placeholder=short.checked?(words.length>1?words.map(w=>w[0]).join(''):base.slice(0,4)).toUpperCase():base
   }
   function load(settings) {
+    saved=settings
+    for (const select of actions) {
+      select.value=settings[select.id] ?? 'review'
+      if (!select.value) select.value='none'
+    }
     folder.value=settings.folder || ''
     label.value=settings.label || ''
     short.checked=settings.short!==false
@@ -30,16 +43,18 @@ function connectElgatoStreamDeckSocket(port, uuid, event, info, actionInfo) {
   load(payload.settings || {})
   ws.onopen = () => {
     ws.send(JSON.stringify({event,uuid}))
+    for (const select of actions) select.disabled=false
     folder.disabled=short.disabled=label.disabled=autoFetch.disabled=false
   }
   ws.onmessage = e => {
     const msg=JSON.parse(e.data)
-    if (msg.event==='didReceiveSettings' && !document.querySelector('input:focus')) load(msg.payload.settings)
+    if (msg.event==='didReceiveSettings' && !document.querySelector('input:focus,select:focus')) load(msg.payload.settings)
   }
-  for (const input of document.querySelectorAll('input')) input.oninput=()=>{
+  for (const input of document.querySelectorAll('input,select')) input.oninput=()=>{
     preview()
     ws.send(JSON.stringify({event:'setSettings',action,context:uuid,
-      payload:{folder:folder.value,label:label.value,short:short.checked,autoFetch:autoFetch.checked}}))
+      payload:{...saved,shortAction:actions[0].value,longAction:actions[1].value,
+        folder:folder.value,label:label.value,short:short.checked,autoFetch:autoFetch.checked}}))
   }
 }
 </script>

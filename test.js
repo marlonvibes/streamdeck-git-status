@@ -50,11 +50,13 @@ test('registration, SVG, refresh and disappearance',async t=>{
   assert.deepEqual(sent.shift(),{event:'registerPlugin',uuid:'example'})
   const emit = event=>ws.onmessage({data:JSON.stringify({event,context:'a',payload:{settings:{label:'A&B'}}})})
   emit('willAppear')
-  await emit('keyDown')
+  emit('keyDown')
+  await emit('keyUp')
   assert.equal(sent[0].event,'setImage')
   assert.match(Buffer.from(sent[0].payload.image.split(',')[1],'base64').toString(),/A&amp;B/)
   emit('willDisappear')
-  await emit('keyDown')
+  emit('keyDown')
+  await emit('keyUp')
   assert.deepEqual(sent.map(msg=>msg.event),['setImage','showAlert'])
 })
 
@@ -198,7 +200,8 @@ test('six keys share one launch, port and stream, with isolated file lists',asyn
   const emit=(event,i)=>ws.onmessage({data:JSON.stringify({event,context:'key'+i,payload:{settings:repos[i]}})})
   await Promise.all(repos.map(async (_,i)=>{
     emit('willAppear',i)
-    await emit('keyDown',i)
+    emit('keyDown',i)
+    await emit('keyUp',i)
   }))
   assert.equal(urls.length,1)
   const [url]=urls
@@ -213,7 +216,8 @@ test('six keys share one launch, port and stream, with isolated file lists',asyn
     const response=await fetch(url.origin+'/diff/1/0',{headers:{...headers,'X-Tab':tab.id}})
     assert.match(await response.text(),new RegExp('unique-'+tab.name.slice(1)))
   }
-  await emit('keyDown',2)
+  emit('keyDown',2)
+  await emit('keyUp',2)
   assert.equal((await next()).type,'status')
   const {tab}=await next()
   assert.equal(tab.version,2)
@@ -222,7 +226,8 @@ test('six keys share one launch, port and stream, with isolated file lists',asyn
   assert.equal((await fetch(url.origin+'/close/2',{method:'POST',headers:scoped})).status,200)
   assert.equal((await next()).id,tab.id)
   assert.equal((await fetch(url.origin+'/diff/2/0',{headers:scoped})).status,403)
-  await emit('keyDown',2)
+  emit('keyDown',2)
+  await emit('keyUp',2)
   assert.notEqual((await next()).tab.id,tab.id)
   assert.equal(urls.length,1)
   for (const i of repos.keys()) emit('willDisappear',i)
@@ -285,7 +290,8 @@ test('review displays pinned incoming changes and applies a single approved fast
   t.after(()=>ws.onclose())
   const emit=event=>ws.onmessage({data:JSON.stringify({event,context:'key',payload:{settings:{folder,autoFetch:true}}})})
   emit('willAppear')
-  await emit('keyDown')
+  emit('keyDown')
+  await emit('keyUp')
   const url=new URL(sent.find(msg=>msg.event==='openUrl').payload.url)
   const headers={'X-Review':url.hash.slice(1),Origin:url.origin}
   const get=route=>fetch(url.origin+route,{headers})
@@ -392,4 +398,173 @@ test('fetch errors distinguish missing helpers and SSH failures without echoing 
   assert.match(fetchProblem({stderr:'gh: command not found'}),/helper unavailable/)
   assert.match(fetchProblem({stderr:'Permission denied (publickey)'}),/SSH agent/)
   assert.doesNotMatch(fetchProblem({stderr:'authentication failed for private-example'}),/private-example/)
+})
+
+const {keyPull}=require('./com.marlonvibes.gitstatus.sdPlugin/incoming')
+function deck(t,settings) {
+  let time=0
+  const sent=[]
+  const ws={readyState:1,send:s=>sent.push(JSON.parse(s))}
+  connect(ws,'demo','registerPlugin',()=>time)
+  t.after(()=>ws.onclose())
+  const emit=(event,extra={})=>ws.onmessage({data:JSON.stringify({event,context:'demo',payload:{settings,...extra}})})
+  emit('willAppear')
+  const advance=ms=>{ time+=ms }
+  const press=ms=>{ emit('keyDown'); advance(ms); return emit('keyUp') }
+  const svg=()=>Buffer.from(sent.filter(m=>m.event==='setImage').at(-1).payload.image.split(',')[1],'base64').toString()
+  return {emit,advance,press,sent,svg}
+}
+
+test('release selects one gesture, fetches and pins a fast-forward only when configured',async t=>{
+  const {folder,git,head,target}=behindFixture(t)
+  git('update-ref','refs/remotes/origin/main',head)
+  const {emit,advance,press,sent,svg}=deck(t,{folder,longAction:'pull'})
+  await press(699)
+  assert.equal(sent.filter(m=>m.event==='openUrl').length,1)
+  assert.equal(git('rev-parse','HEAD').trim(),head)
+  emit('keyDown')
+  advance(700)
+  emit('keyDown')
+  await emit('keyUp')
+  await press(16000)
+  assert.equal(git('rev-parse','HEAD').trim(),head)
+  const running=press(700)
+  await emit('keyUp')
+  await press(800)
+  await running
+  assert.match(svg(),/PULLED/)
+  assert.equal(git('rev-parse','HEAD').trim(),target)
+  assert.equal(sent.filter(m=>m.event==='showAlert').length,1)
+  await press(750)
+  assert.match(svg(),/UP TO DATE/)
+  assert.equal(sent.filter(m=>m.event==='showOk').length,1)
+})
+
+test('legacy hold reviews, settings and disappearance cancel pending approvals',async t=>{
+  const {folder,git,head}=behindFixture(t)
+  const settings={folder}
+  const {emit,advance,press,sent}=deck(t,settings)
+  await press(1000)
+  assert.equal(sent.filter(m=>m.event==='openUrl').length,1)
+  settings.longAction=settings.shortAction='pull'
+  emit('didReceiveSettings')
+  for (const event of ['didReceiveSettings','willDisappear']) {
+    emit('keyDown')
+    advance(900)
+    emit(event)
+    await emit('keyUp')
+  }
+  emit('willAppear')
+  const pending=press(10)
+  emit('willDisappear')
+  await pending
+  assert.equal(git('rev-parse','HEAD').trim(),head)
+})
+
+test('none, refresh and fetch never approve a working tree update',async t=>{
+  const {folder,git,head,target}=behindFixture(t)
+  git('update-ref','refs/remotes/origin/main',head)
+  const settings={folder,shortAction:'none',longAction:'refresh',autoFetch:true}
+  const {emit,press,sent}=deck(t,settings)
+  await press(10)
+  assert.equal(sent.length,0)
+  await press(800)
+  assert.equal(git('rev-parse','@{u}').trim(),head)
+  settings.shortAction='fetch'
+  emit('didReceiveSettings')
+  await press(10)
+  assert.equal(git('rev-parse','@{u}').trim(),target)
+  assert.equal(git('rev-parse','HEAD').trim(),head)
+  assert.ok(!sent.some(m=>m.event==='openUrl'))
+})
+
+test('key approvals refuse unsafe states, stale context, and concurrent browser pull',async t=>{
+  const {folder,git,write,head,target,remote}=behindFixture(t)
+  const attempt=()=>keyPull(folder,()=>true)
+  const review=await incoming(folder,await status({folder,autoFetch:true}))
+  write('mine','untracked')
+  assert.equal(await attempt(),'SKIPPED')
+  git('add','mine')
+  assert.equal(await attempt(),'SKIPPED')
+  git('restore','--staged','mine')
+  fs.unlinkSync(path.join(folder,'mine'))
+  write('.git/MERGE_HEAD',target)
+  assert.equal(await attempt(),'SKIPPED')
+  fs.unlinkSync(path.join(folder,'.git/MERGE_HEAD'))
+  git('checkout','-q','--detach')
+  assert.equal(await attempt(),'SKIPPED')
+  git('checkout','-q','main')
+  git('branch','--unset-upstream')
+  assert.equal(await attempt(),'SKIPPED')
+  git('branch','--set-upstream-to=origin/main')
+  let checks=0
+  const pending=keyPull(folder,()=>++checks<3)
+  await assert.rejects(pull(folder+'/.',review,()=>true),/already running/)
+  await assert.rejects(pending,/Revision changed/)
+  assert.equal(git('rev-parse','HEAD').trim(),head)
+  git('commit','--allow-empty','-qm','diverge')
+  const local=git('rev-parse','HEAD')
+  assert.equal(await attempt(),'SKIPPED')
+  fs.renameSync(remote,remote+'-offline')
+  await assert.rejects(attempt)
+  assert.equal(git('rev-parse','HEAD'),local)
+})
+
+test('inspector defaults to review and preserves existing settings when enabling pull',()=>{
+  const html=fs.readFileSync(path.join(__dirname,'com.marlonvibes.gitstatus.sdPlugin/settings.html'),'utf8')
+  const controls=Array.from(html.matchAll(/<(?:input|select) [^>]*id="(\w+)"/g),([,id])=>({
+    id,options:[],add(option){ this.options.push(option.value) }
+  }))
+  const find=id=>controls.find(c=>c.id===id)
+  const sent=[]
+  const context={
+    document:{getElementById:find,querySelectorAll:()=>controls},
+    Option:class { constructor(name,value){ this.value=value } },
+    WebSocket:class { send(data){ sent.push(JSON.parse(data)) } }
+  }
+  require('node:vm').runInNewContext(html.split('<script>')[1].split('</script>')[0],context)
+  const settings={folder:'/example/demo',label:'Demo',short:false,autoFetch:true,other:42}
+  context.connectElgatoStreamDeckSocket(1,'id','register',null,JSON.stringify({payload:{settings}}))
+  for (const id of ['shortAction','longAction']) {
+    assert.equal(find(id).value,'review')
+    assert.deepEqual(find(id).options,['review','pull','refresh','fetch','none'])
+  }
+  find('longAction').value='pull'
+  find('longAction').oninput()
+  assert.deepEqual(sent[0].payload,{...settings,shortAction:'review',longAction:'pull'})
+})
+
+test('key pull rechecks a switched branch even at the same commit and upstream',async t=>{
+  const {folder,git,head}=behindFixture(t)
+  git('branch','--track','alternate','origin/main')
+  git('branch','-f','alternate',head)
+  let calls=0
+  await assert.rejects(keyPull(folder,()=>{
+    if (++calls===2) git('checkout','-q','alternate')
+    return true
+  }),/branch changed/)
+  assert.equal(git('rev-parse','HEAD').trim(),head)
+})
+
+test('multi actions and inconsistent gesture settings cannot approve a pull',async t=>{
+  const {folder,git,head}=behindFixture(t)
+  const {emit,sent}=deck(t,{folder,shortAction:'pull'})
+  for (const extra of [{isInMultiAction:true},{settings:{folder}},{settings:{folder:folder+'-other',shortAction:'pull'}}]) {
+    emit('keyDown',extra)
+    await emit('keyUp')
+    emit('keyDown')
+    await emit('keyUp',extra)
+  }
+  emit('willDisappear')
+  assert.equal(sent.length,0)
+  assert.equal(git('rev-parse','HEAD').trim(),head)
+})
+
+test('fetch cannot follow a symbolic tracking ref into another local branch',async t=>{
+  const {folder,git,head}=behindFixture(t)
+  git('branch','other',head)
+  git('symbolic-ref','refs/remotes/origin/main','refs/heads/other')
+  await assert.rejects(keyPull(folder,()=>true),/Symbolic fetch destination/)
+  assert.equal(git('rev-parse','other').trim(),head)
+  assert.equal(git('rev-parse','HEAD').trim(),head)
 })

@@ -16,6 +16,15 @@ You need macOS 13 or later, Stream Deck 7.1 or later with its Node 24 runtime, a
 4. The example folder becomes **LC**. Set **Display name override** to choose your own label. Clear it to go back to automatic naming.
 5. Press the key. Your default browser opens a local review. Select **Fetch now** to check the remote without changing local files.
 
+## Choose what each press does
+
+Both **Short press** and **Long press** default to **Open shared review**, including on existing keys. To review on tap and update on hold, set **Long press** to **Safe pull**. Release after at least 700 ms to use the long action. Use a standalone key. Multi Action events are ignored. Hiding or reconfiguring the key during a hold cancels it. Holds over 15 seconds are ignored.
+
+- **Safe pull** approves the freshly fetched upstream commit without a browser prompt. It needs Git with `fetch --porcelain` support. It works with automatic fetch off. Only a clean branch strictly behind its upstream can advance. Untracked files, an operation in progress or diverged history block the update.
+- **Refresh** checks local status. **Fetch** contacts the upstream and refreshes the count without updating local files. **None** ignores that gesture.
+
+The key briefly shows **PULLED**, **UP TO DATE**, **SKIPPED** for a blocked update or **FAILED** for a failed fetch, verification or Git operation. Open the review to inspect the checkout. Busy keys can reject a pull with an alert. Wait for the operation to finish before pressing again.
+
 ## Read the key
 
 | Key | What it means |
@@ -28,7 +37,7 @@ You need macOS 13 or later, Stream Deck 7.1 or later with its Node 24 runtime, a
 | AUTH or STALE | Fetch failed. The review explains what to check. |
 | SET or ERR | Choose a folder or verify its path and Git access. |
 
-**A green check uses the last available comparison.** The key checks local status every 30 seconds while visible. For fresher remote counts, turn on **Fetch upstream** to fetch when the key appears, every ten minutes while visible and on press. Other branches, stashes, ignored files and other worktrees are outside this check.
+**A green check uses the last available comparison.** The key checks local status every 30 seconds while visible. For fresher remote counts, turn on **Fetch upstream** to fetch when the key appears, every ten minutes while visible and when opening a review. Other branches, stashes, ignored files and other worktrees are outside this check.
 
 ## One dashboard for all your keys
 
@@ -65,9 +74,11 @@ If fetching works in Terminal but the key says **AUTH**, check whether Git can u
 From the repository root, create a fresh archive of the tracked plugin files. This packages the committed version and excludes tests, screenshots and local settings.
 
 ```sh
-git archive --format=zip --output=GitStatus.streamDeckPlugin HEAD com.marlonvibes.gitstatus.sdPlugin
-unzip -t GitStatus.streamDeckPlugin
-open GitStatus.streamDeckPlugin
+package="GitStatus-$(git rev-parse --short HEAD).streamDeckPlugin"
+git archive --format=zip --output="$package" HEAD com.marlonvibes.gitstatus.sdPlugin
+unzip -t "$package"
 ```
+
+The archive contains the complete plugin. No generated assets or previous installer are required. Open the verified archive in Stream Deck only when you want to install it.
 
 [Contributing and testing](CONTRIBUTING.md) · [Agent guide](AGENTS.md)
