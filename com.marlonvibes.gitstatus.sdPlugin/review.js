@@ -5,7 +5,8 @@ const {join} = require('node:path')
 const {commits,patches} = require('./status')
 
 // Only the plugin can create a session. The browser never supplies a repository or a path.
-function reviews(open) {
+const {incoming,incomingPatch,pull}=require('./incoming')
+function reviews(open,refresh) {
   const sessions = new Map()
   const assets = new Map([['/','text/html'],['/app.js','text/javascript'],['/style.css','text/css']])
   let origin, listening
@@ -18,14 +19,34 @@ function reviews(open) {
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-    if ('http://'+req.headers.host!==origin || req.method!=='GET' ||
+    if ('http://'+req.headers.host!==origin ||
         (req.headers.origin && req.headers.origin!==origin)) return end(403)
     try {
+      const session=sessions.get(req.headers['x-review'])
+      if (req.method==='POST') {
+        if (!session || req.headers.origin!==origin || !refresh) return end(403)
+        const action=req.url.match(/^\/(pull|fetch)\/(\d+)$/)
+        if (!action || Number(action[2])!==session.version || session.busy || !session.clients.size) return end(409)
+        const version=session.version
+        const current=()=>session.version===version && sessions.get(req.headers['x-review'])===session && session.clients.size>0
+        session.busy=true
+        let error=''
+        try {
+          if (action[1]==='pull') {
+            try { await pull(session.cwd,session.review,current) }
+            catch (e) {
+              error=e.code ? 'Git stopped the update. Check your working tree.' : e.message
+            }
+          }
+          if (current()) await refresh(action[1]==='fetch' || !!error)
+          return end(error?409:200,error || (action[1]==='pull'?'Fast-forward complete.':''))
+        } finally { session.busy=false }
+      }
+      if (req.method!=='GET') return end(405)
       if (assets.has(req.url)) {
         const file = req.url==='/'?'index.html':req.url.slice(1)
         return end(200,readFileSync(join(__dirname,'review',file)),assets.get(req.url))
       }
-      const session=sessions.get(req.headers['x-review'])
       if (!session) return end(403)
       if (req.url==='/events') {
         res.writeHead(200,{'Content-Type':'application/x-ndjson'})
@@ -34,11 +55,12 @@ function reviews(open) {
         res.write(session.line)
         return
       }
-      const match=req.url.match(/^\/diff\/(\d+)\/(\d+)$/)
+      const match=req.url.match(/^\/(?:diff|incoming)\/(\d+)\/(\d+)$/)
       if (!match || Number(match[1])!==session.version) return end(409)
-      const file=session.files[Number(match[2])]
+      const remote=req.url.startsWith('/incoming/')
+      const file=(remote?session.review.files:session.files)?.[Number(match[2])]
       if (!file) return end(404)
-      const result=await patches(session.cwd,file)
+      const result=remote?await incomingPatch(session.cwd,session.review,file):await patches(session.cwd,file)
       end(200,JSON.stringify(result),'application/json')
     } catch { end(422) }
   })
@@ -59,6 +81,7 @@ function reviews(open) {
     for (const res of session.clients) res.end()
   }
   async function show(key,cwd,data,current) {
+    const review=await incoming(cwd,data).catch(()=>({reason:'Cannot compare this upstream. Check its history and tracking settings.'}))
     const pending=await commits(cwd,data).catch(()=>null)
     if (!current()) return
     await listen()
@@ -69,8 +92,10 @@ function reviews(open) {
       session={cwd,clients:new Set(),version:0,lastOpened:0}
       sessions.set(key.token,session)
     }
+    session.review=review
+    const {entries,files,reason,pin}=review
     session.files=data.files
-    session.line=JSON.stringify({...data,pending,version:++session.version,time:Date.now()})+'\n'
+    session.line=JSON.stringify({...data,pending,incoming:{entries,files,reason,target:pin?.target},version:++session.version,time:Date.now()})+'\n'
     for (const res of session.clients) res.write(session.line)
     if (!session.clients.size && Date.now()-session.lastOpened>2000) {
       session.lastOpened=Date.now()

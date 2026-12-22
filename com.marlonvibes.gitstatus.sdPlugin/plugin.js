@@ -21,7 +21,7 @@ function image({name,text,color,count,conflict,ahead,behind,stale,detail}) {
   else if (behind) main=number(behind)
 
   if (conflict) foot='CONFLICT'
-  else if (stale) foot='STALE'
+  else if (stale) foot=detail==='Auth'?'AUTH':'STALE'
   else if (ahead===null) foot=detail==='Detached'?'DETACHED':'NO TRACK'
   else if (ahead && behind) foot='↑'+number(ahead)+'  ↓'+number(behind)
   else if (ahead) foot=count?'↑'+number(ahead)+' PUSH':'TO PUSH'
@@ -59,7 +59,14 @@ function connect(ws,uuid,event) {
       if (pressed && result.files) {
         // Each live view uses its own port so six open streams cannot exhaust
         // the browser's connection pool for the next diff request.
-        key.review ??= reviews(open)
+        key.review ??= reviews(open,async fetchNow=>{
+          if (!current()) return
+          const updated=await status({...key.settings,autoFetch:fetchNow || key.settings.autoFetch},key.memory,fetchNow)
+          if (!current()) return
+          send({event:'setImage',context,payload:{image:image(updated),target:0}})
+          if (!updated.files) throw Error('Cannot refresh')
+          await key.review.show(key,directory(key.settings.folder),updated,current)
+        })
         await key.review.show(key,directory(key.settings.folder),result,current)
         if (current()) send({event:'showOk',context})
       } else if (pressed) send({event:'showAlert',context})

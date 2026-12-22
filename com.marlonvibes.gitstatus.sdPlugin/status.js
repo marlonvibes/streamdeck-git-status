@@ -67,12 +67,16 @@ async function inspect(cwd) {
 }
 
 // Only update the configured remote tracking ref. Never merge or touch the working tree.
-async function updateRemote(cwd,branch) {
+async function remoteInfo(cwd,branch) {
   const ref = 'refs/heads/'+branch
   const format = '%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)'
   const [local,remote,source,dest] = (await git(cwd,['for-each-ref','--format='+format,ref])).trim().split('\0')
   if (local!==ref || !remote || remote==='.' || !source.startsWith('refs/heads/') ||
       !dest.startsWith('refs/remotes/')) throw Error('No remote tracking branch')
+  return {remote,source,dest}
+}
+async function updateRemote(cwd,branch) {
+  const {remote,source,dest}=await remoteInfo(cwd,branch)
   await git(cwd,['fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head',
     '--no-auto-maintenance','--refmap=','--',remote,'+'+source+':'+dest],{fetch:true})
 }
@@ -92,18 +96,23 @@ async function status({folder='',label='',short=true,autoFetch=false},memory={},
           await updateRemote(cwd,data.branch)
           memory.checked=Date.now()
           memory.failed=false
-        } catch { memory.failed=true }
+          memory.problem=''
+        } catch (error) {
+          memory.failed=true
+          memory.problem=fetchProblem(error)
+        }
         data=await inspect(cwd)
         if (target!==JSON.stringify([cwd,data.branch,data.upstream])) memory.failed=true
       }
       data.stale=memory.failed
+      if (data.stale) data.problem=memory.problem
       if (!data.stale) data.checked=memory.checked
     }
     const {count,conflict,tracking,ahead,behind,stale}=data
     const color = conflict || (ahead && behind) ? '#ff7379' : count ? '#ffc05b' :
       stale || ahead===null ? '#abb5c7' : ahead || behind ? '#8fc5ff' : '#61eabb'
     return {...data,name,repo:path.basename(cwd),text:count ? count+' file'+(count===1?'':'s') : 'Clean',
-      detail:conflict?'Conflict':tracking,color}
+      detail:conflict?'Conflict':data.problem?.startsWith('Authentication')?'Auth':tracking,color}
   } catch { return {name,text:'Check path',detail:'Unavailable',color:'#abb5c7'} }
 }
 
@@ -124,4 +133,13 @@ async function patches(cwd,file) {
   if (xy[1]!=='.') result.push(['Working tree',await diff(['--',...paths])])
   return result
 }
-module.exports={status,parse,directory,shortName,commits,patches}
+function fetchProblem(error) {
+  const message=error.stderr || error.message || ''
+  if (/authenticat|askpass|username|permission denied|terminal prompts|repository not found/i.test(message))
+    return 'Authentication failed. Check repository access and the Git credential helper.'
+  if (/could not resolve|connection|timed out|connect to/i.test(message) || error.killed)
+    return 'Remote unavailable. Check your connection and try again.'
+  if (/remote ref|tracking branch/i.test(message)) return 'Check the upstream branch and remote configuration.'
+  return 'Fetch failed. Check the remote in your terminal.'
+}
+module.exports={git,inspect,remoteInfo,updateRemote,fetchProblem,status,parse,directory,shortName,commits,patches}

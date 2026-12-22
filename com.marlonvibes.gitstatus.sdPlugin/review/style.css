@@ -37,3 +37,18 @@ pre{margin:0;padding:10px 0;min-width:100%;width:max-content;font:13px/1.7 ui-mo
 pre span{display:block;padding:0 18px;min-height:1.7em}
 .add{background:#143329;color:#a6f1c7}.del{background:#3a2027;color:#ffb5b9}.hunk{background:#1b2b40;color:#a2caff}
 @media(max-width:760px){.layout{grid-template-columns:1fr}#time{margin-left:0}#mode{display:none}#copy{font-size:12px}nav{max-height:26vh}}
+#sync{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#19262a;border:1px solid #33514e;border-radius:12px;padding:16px 18px;margin-bottom:18px}
+#sync div{flex:1;min-width:220px}
+#sync p{padding:3px 0 0}
+#sync button{border:1px solid #53656a;border-radius:8px;font-weight:600;padding:8px 14px}
+#sync button:hover:enabled{border-color:white}
+#pull{color:#082d23;background:var(--accent)}
+#sync button:disabled{opacity:.45;cursor:default}
+#feedback:not(:empty){padding:0 0 15px;color:#ffcb78}
+#history{max-height:24vh;overflow:auto}
+#history div{padding:10px 16px;overflow-wrap:anywhere;border-bottom:1px solid var(--border)}
+#history small{display:block;font-size:12px;margin-top:3px}
+#remote:empty,#files:empty{padding:0}
+#remote{border-bottom:1px solid var(--border)}
+#remote button[aria-current=true]{background:#233653;color:#c5dfff}
+#remote code{color:#97c6ff}

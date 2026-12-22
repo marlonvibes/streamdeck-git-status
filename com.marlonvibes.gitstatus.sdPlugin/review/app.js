@@ -1,7 +1,7 @@
 const el=id=>document.getElementById(id)
 const token=location.hash.slice(1)
 const headers={'X-Review':token}
-let data,selected,request=0
+let data,selected,request=0,busy=false,connected=false
 function node(tag,text,cls='') {
   const n=document.createElement(tag)
   n.textContent=text
@@ -11,6 +11,9 @@ function node(tag,text,cls='') {
 const time=ms=>new Date(ms).toLocaleTimeString()
 function render(snapshot) {
   data=snapshot
+  connected=true
+  el('feedback').textContent=''
+  showIncoming(data.incoming)
   const {repo,branch,files,count,pending,ahead,behind,upstream,checked,stale,conflict}=data
   document.title=repo+' · Git review'
   el('content').hidden=false
@@ -18,7 +21,7 @@ function render(snapshot) {
   el('repo').textContent=repo
   el('branch').textContent=branch
   el('time').textContent='Snapshot '+time(data.time)+' · Press key to refresh'
-  el('notice').textContent=stale?'Fetch failed. Upstream counts may be out of date.':''
+  el('notice').textContent=stale?(data.problem || 'Fetch failed. Upstream counts may be out of date.'):''
   el('summary').replaceChildren(
     node('strong',conflict?'Merge conflicts':count?count+' changed file'+(count===1?'':'s'):'Clean working tree',count?'warn':'ok'),
     node('span',ahead===null?'No upstream comparison':'↑ '+ahead+' ahead   ↓ '+behind+' behind'),
@@ -32,7 +35,7 @@ function render(snapshot) {
   }
   if (pending?.length && ahead>pending.length) el('pending').append(node('small','Showing the latest 100.'))
   el('files').replaceChildren()
-  el('changes').textContent='Files · '+count
+  el('changes').textContent='Local files · '+count
   files.forEach((f,i)=>{
     const button=node('button','')
     button.append(node('code',f.xy),node('span',f.name))
@@ -40,23 +43,65 @@ function render(snapshot) {
     button.onclick=()=>select(i)
     el('files').append(button)
   })
-  if (count) select(Math.max(0,files.findIndex(f=>f.name===selected)))
+  if (data.incoming.files?.length && (!count || selected?.remote)) select(0,true)
+  else if (count) select(Math.max(0,files.findIndex(f=>f.name===selected?.name)))
   else {
     request++
     el('filename').textContent='Working tree'
     el('patch').replaceChildren(node('p','No staged, unstaged or untracked changes.'))
   }
 }
-async function select(i) {
+function controls() {
+  el('pull').disabled=!connected || busy || !!data?.incoming.reason
+  el('fetch').disabled=!connected || busy || !data?.upstream
+}
+function showIncoming({entries=[],files=[],reason,target}) {
+  const count=entries.length
+  el('incomingTitle').textContent='Incoming · '+count+' commit'+(count===1?'':'s')+' · '+files.length+' file'+(files.length===1?'':'s')
+  el('reason').textContent=reason || 'Fast-forward '+data.branch+' to '+target.slice(0,10)+' · Working tree clean'
+  el('pull').textContent=count?'Pull '+count+' commit'+(count===1?'':'s'):'Pull'
+  controls()
+  el('history').replaceChildren()
+  for (const {sha,subject,author,date} of entries) {
+    const row=node('div','')
+    row.append(node('code',sha),' '+subject,node('small',author+' · '+new Date(date).toLocaleString()))
+    el('history').append(row)
+  }
+  el('remote').replaceChildren()
+  files.forEach((f,i)=>{
+    const button=node('button','')
+    button.append(node('code',f.xy),node('span',f.name))
+    button.onclick=()=>select(i,true)
+    el('remote').append(button)
+  })
+}
+async function action(kind) {
+  if (busy || !connected) return
+  const version=data.version
+  busy=true
+  controls()
+  el('feedback').textContent=kind==='pull'?'Rechecking the remote and working tree…':'Fetching upstream…'
+  try {
+    const response=await fetch('/'+kind+'/'+version,{headers,method:'POST'})
+    const message=await response.text()
+    el('feedback').textContent=message || (response.ok?'':'Review changed. Press the key to refresh.')
+  } catch { el('feedback').textContent='Connection lost. Check the branch before retrying.' }
+  finally { busy=false; controls() }
+}
+el('fetch').onclick=()=>action('fetch')
+el('pull').onclick=()=>action('pull')
+async function select(i,remote=false) {
   const id=++request
-  const file=data.files[i]
-  selected=file.name
-  Array.from(el('files').children).forEach((b,j)=>b.setAttribute('aria-current',i===j))
+  const file=(remote?data.incoming.files:data.files)[i]
+  selected={name:file.name,remote}
+  for (const list of ['files','remote']) {
+    Array.from(el(list).children).forEach((b,j)=>b.setAttribute('aria-current',i===j && remote===(list==='remote')))
+  }
   el('filename').textContent=(file.original?file.original+' → ':'')+file.name
   const panel=el('patch')
   panel.replaceChildren(node('p','Reading diff…'))
   try {
-    const response=await fetch('/diff/'+data.version+'/'+i,{headers})
+    const response=await fetch((remote?'/incoming/':'/diff/')+data.version+'/'+i,{headers})
     if (!response.ok) throw Error()
     const sections=await response.json()
     if (id!==request) return
@@ -106,5 +151,7 @@ async function listen() {
 }
 listen().catch(()=>{}).finally(()=>{
   el('notice').textContent='Review disconnected. Press the Stream Deck key to reopen it.'
+  connected=false
+  controls()
   el('copy').disabled=true
 })

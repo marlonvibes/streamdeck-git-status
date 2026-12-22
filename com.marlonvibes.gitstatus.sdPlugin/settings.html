@@ -9,7 +9,7 @@ p{color:#bbb;line-height:1.45}label{display:block;margin-bottom:12px}input{verti
 <label><input type="checkbox" id="short" disabled> Use automatic short name</label>
 <label>Display name override<input type="text" id="label" maxlength="10" disabled></label>
 <label><input type="checkbox" id="autoFetch" disabled> Fetch upstream every 10 min and on press</label>
-<p>Local status refreshes every 30 seconds. Press to review in your browser. Fetch updates the remote tracking branch only. Leave it off to use your last fetch.</p>
+<p>Local status refreshes every 30 seconds. Press to review in your browser. Fetch updates the remote tracking branch only. With this off, choose Fetch now in the review. Only Pull updates local files.</p>
 <script>
 function connectElgatoStreamDeckSocket(port, uuid, event, info, actionInfo) {
   const ws = new WebSocket('ws://127.0.0.1:' + port)
