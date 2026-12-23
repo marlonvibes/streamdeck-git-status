@@ -98,6 +98,20 @@ function reviews(open,refresh,idleMs=60000) {
     }).catch(error=>{ listening=null; throw error })
     return listening
   }
+  // Request the window before a queued or slow remote fetch. Only a physical
+  // review gesture may request it, never a timer or a completed background job.
+  async function reveal(current) {
+    if (stopped || !current()) return
+    await listen()
+    armIdle()
+    if (stopped || !current()) return
+    if (clients.size) {
+      send({type:'focus'})
+    } else if (Date.now()-lastOpened>5000) {
+      lastOpened=Date.now()
+      open(origin+'/#'+secret)
+    }
+  }
   function forget(key) {
     if (!sessions.delete(key.tabId)) return
     if (active===key.tabId) active=Array.from(sessions.keys()).at(-1)
@@ -135,10 +149,6 @@ function reviews(open,refresh,idleMs=60000) {
       active=session.id
     }
     send({type:'review',tab:session.snapshot,activate})
-    if (order && !clients.size && Date.now()-lastOpened>5000) {
-      lastOpened=Date.now()
-      open(origin+'/#'+secret)
-    }
   }
   function shutdown() {
     clearTimeout(idle)
@@ -157,6 +167,6 @@ function reviews(open,refresh,idleMs=60000) {
     stopped=true
     shutdown()
   }
-  return {show,forget,update,close}
+  return {reveal,show,forget,update,close}
 }
 module.exports={reviews}

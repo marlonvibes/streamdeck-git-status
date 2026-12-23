@@ -202,7 +202,7 @@ function activate(id) {
   }
   const v=views.get(id)
   byId('empty').hidden=!!v
-  byId('empty').textContent='Press a Stream Deck key to review a repository.'
+  byId('empty').textContent='Waiting for review. Check the key for errors or press it again to retry.'
   byId('copy').disabled=!v
   byId('copy').onclick=v?.copy || null
   document.title=v?v.tab.textContent+' · Git review':'Git review'
@@ -219,6 +219,9 @@ function receive(message) {
   if (message.type==='init') {
     message.tabs.forEach(upsert)
     activate(message.active)
+  } else if (message.type==='focus') {
+    // Browsers may deny foreground requests from a background tab.
+    window.focus()
   } else if (message.type==='review') {
     const id=message.tab.id
     if (!views.has(id)) views.set(id,createView(id))

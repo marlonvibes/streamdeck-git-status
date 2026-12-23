@@ -41,7 +41,7 @@ The key briefly shows **PULLED**, **UP TO DATE**, **SKIPPED** for a blocked upda
 
 ## One dashboard for all your keys
 
-Press the first key to open the dashboard in your default browser. Each additional key opens a repository tab inside that page. Press a key again to select its tab and refresh the review. The browser may stay in the background.
+Press the first key to open the dashboard in your default browser. Each additional key opens a repository tab inside that page. Press a key again to select its tab and refresh the review. The window request precedes the remote fetch. A connected dashboard receives a focus request instead of a duplicate window. If the browser blocks it, switch to the existing Git review tab.
 
 - Click a tab or focus the tab strip and use the arrow keys to switch. Each tab remembers its selected file and scroll position.
 - The colored dots track the physical keys. The review below is a snapshot, so press the key to update the file list.

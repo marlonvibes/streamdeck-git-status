@@ -131,7 +131,15 @@ function connect(ws,uuid,event,clock=()=>performance.now()) {
       if (elapsed<0 || elapsed>15000) return
       const action=old.settings[elapsed>=700?'longAction':'shortAction'] ?? 'review'
       if (!['review','pull','refresh','fetch'].includes(action)) return
-      return refresh(context,old,action,++pressOrder)
+      const order=++pressOrder
+      if (action==='review' && directory(old.settings.folder)) {
+        const current=()=>keys.get(context)===old && ws.readyState===1
+        const launch=dashboard.reveal(current).catch(()=>{
+          if (current()) send({event:'showAlert',context})
+        })
+        return Promise.all([launch,refresh(context,old,action,order)])
+      }
+      return refresh(context,old,action,order)
     }
     if (!['willAppear','didReceiveSettings','willDisappear'].includes(event)) return
     if (old) {

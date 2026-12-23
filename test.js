@@ -159,7 +159,10 @@ test('review opens once, streams updates, scopes file access and revokes closed 
   const server=reviews(url=>urls.push(url))
   t.after(()=>server.close())
   const key={}
-  const show=async()=>server.show(key,folder,await status({folder}),()=>true)
+  const show=async()=>{
+    await server.reveal(()=>true)
+    await server.show(key,folder,await status({folder}),()=>true)
+  }
   write('demo file','review this')
   await show()
   const url=new URL(urls[0])
@@ -177,6 +180,7 @@ test('review opens once, streams updates, scopes file access and revokes closed 
   assert.equal((await get('/diff/1/3')).status,404)
   write('another','more')
   await show()
+  assert.equal((await next()).type,'focus')
   assert.equal((await next()).tab.count,2)
   assert.equal(urls.length,1)
   assert.equal((await get('/diff/1/0')).status,409)
@@ -218,6 +222,7 @@ test('six keys share one launch, port and stream, with isolated file lists',asyn
   }
   emit('keyDown',2)
   await emit('keyUp',2)
+  assert.equal((await next()).type,'focus')
   assert.equal((await next()).type,'status')
   const {tab}=await next()
   assert.equal(tab.version,2)
@@ -228,6 +233,7 @@ test('six keys share one launch, port and stream, with isolated file lists',asyn
   assert.equal((await fetch(url.origin+'/diff/2/0',{headers:scoped})).status,403)
   emit('keyDown',2)
   await emit('keyUp',2)
+  assert.equal((await next()).type,'focus')
   assert.notEqual((await next()).tab.id,tab.id)
   assert.equal(urls.length,1)
   for (const i of repos.keys()) emit('willDisappear',i)
@@ -240,7 +246,10 @@ test('dashboard stays open for viewers, shuts down when idle and restarts with a
   const server=reviews(url=>urls.push(new URL(url)),null,160)
   t.after(()=>server.close())
   const key={}
-  const show=async()=>server.show(key,folder,await status({folder}),()=>true)
+  const show=async()=>{
+    await server.reveal(()=>true)
+    await server.show(key,folder,await status({folder}),()=>true)
+  }
   await show()
   const url=urls[0]
   const headers={'X-Review':url.hash.slice(1)}
@@ -292,7 +301,10 @@ test('review displays pinned incoming changes and applies a single approved fast
   emit('willAppear')
   emit('keyDown')
   await emit('keyUp')
-  const url=new URL(sent.find(msg=>msg.event==='openUrl').payload.url)
+  // A slow remote must not delay the browser until after status and fetch.
+  assert.equal(sent[0].event,'openUrl')
+  assert.equal(sent.filter(msg=>msg.event==='openUrl').length,1)
+  const url=new URL(sent[0].payload.url)
   const headers={'X-Review':url.hash.slice(1),Origin:url.origin}
   const get=route=>fetch(url.origin+route,{headers})
   const post=(route,h=headers)=>fetch(url.origin+route,{headers:h,method:'POST'})
