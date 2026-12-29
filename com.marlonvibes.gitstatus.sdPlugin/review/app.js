@@ -9,6 +9,13 @@ function node(tag,text,cls='') {
   return n
 }
 const time=ms=>new Date(ms).toLocaleTimeString()
+const quantity=(n,unit)=>n+' '+unit+(n===1?'':'s')
+function counts(added,deleted) {
+  const stats=node('span','','counts')
+  if (added===null || deleted===null) stats.textContent='Binary'
+  else if (added || deleted) stats.append(node('span','+'+added,'plus'),node('span','−'+deleted,'minus'))
+  return stats
+}
 
 function createView(id) {
   const headers={'X-Review':location.hash.slice(1),'X-Tab':id}
@@ -42,13 +49,14 @@ function createView(id) {
   group.append(tab,close)
   byId('tabs').append(group)
   byId('panels').append(panel)
-  let data,selected,request=0,busy=false,connected=false
+  let data,selected,scope,request=0,busy=false,connected=false
+  const lists={}
   function render(snapshot) {
     data=snapshot
     connected=true
     el('feedback').textContent=''
     showIncoming(data.incoming)
-    const {repo,branch,files,count,pending,ahead,behind,upstream,checked,stale,conflict}=data
+    const {repo,branch,files,count,outgoing,ahead,behind,upstream,checked,stale,conflict}=data
 
     el('content').hidden=false
 
@@ -60,31 +68,22 @@ function createView(id) {
       node('strong',conflict?'Merge conflicts':count?count+' changed file'+(count===1?'':'s'):'Clean working tree',count?'warn':'ok'),
       node('span',ahead===null?'No upstream comparison':'↑ '+ahead+' ahead   ↓ '+behind+' behind'),
       node('span',upstream?upstream+' · '+(checked?'Fetched '+time(checked):'Last known local reference'):''))
-    el('pending').replaceChildren()
-    if (!pending?.length) el('pending').textContent=ahead===null?'No upstream comparison available.':ahead?'Unable to read outgoing commits.':'No outgoing commits.'
-    for (const line of pending || []) {
-      const row=node('div','')
-      row.append(node('code',line.split(' ')[0]),line.slice(line.indexOf(' ')))
-      el('pending').append(row)
-    }
-    if (pending?.length && ahead>pending.length) el('pending').append(node('small','Showing the latest 100.'))
-    el('files').replaceChildren()
+    el('localSection').hidden=!count
+    el('incomingSection').hidden=!data.incoming.entries?.length && !data.incoming.files?.length
+    el('pushSection').hidden=!ahead && !el('incomingSection').hidden
     el('changes').textContent='Local files · '+count
-    files.forEach((f,i)=>{
-      const button=node('button','')
-      button.append(node('code',f.xy),node('span',f.name))
-      button.title=f.xy==='??'?'Untracked':'First column: index. Second: working tree.'
-      button.onclick=()=>select(i)
-      el('files').append(button)
-    })
-    const previous=data.incoming.files?.findIndex(f=>f.name===selected?.name)
-    if (data.incoming.files?.length && (!count || (selected?.remote && previous>=0))) select(Math.max(0,previous),true)
-    else if (count) select(Math.max(0,files.findIndex(f=>f.name===selected?.name)))
-    else {
-      request++
-      el('filename').textContent='Working tree'
-      el('patch').replaceChildren(node('p','No staged, unstaged or untracked changes.'))
-    }
+    showFiles('files',files)
+    showFiles('remote',data.incoming.files || [])
+    showPending(outgoing)
+    const commit=selected?.sha && outgoing.entries.findIndex(entry=>entry.sha===selected.sha)
+    if (commit>=0) return chooseCommit(commit)
+    showOutgoing(outgoing.files)
+    const prior=selected && lists[selected.source].findIndex(f=>f.name===selected.name)
+    if (prior>=0) return select(selected.source,prior)
+    const first=['files','outgoing','remote'].find(source=>lists[source].length)
+    if (first) return select(first,0)
+    if (ahead) return empty('Pending push',noNetChanges())
+    empty('Working tree','No staged, unstaged or untracked changes.')
   }
   function controls() {
     el('pull').disabled=!connected || busy || !!data?.incoming.reason
@@ -92,7 +91,7 @@ function createView(id) {
   }
   function showIncoming({entries=[],files=[],reason,target}) {
     const count=entries.length
-    el('incomingTitle').textContent='Incoming · '+count+' commit'+(count===1?'':'s')+' · '+files.length+' file'+(files.length===1?'':'s')
+    el('incomingTitle').textContent='Incoming · '+quantity(count,'commit')+' · '+quantity(files.length,'file')
     el('reason').textContent=reason || 'Fast-forward '+data.branch+' to '+target.slice(0,10)+' · Working tree clean'
     el('pull').textContent=count?'Pull '+count+' commit'+(count===1?'':'s'):'Pull'
     controls()
@@ -102,13 +101,95 @@ function createView(id) {
       row.append(node('code',sha),' '+subject,node('small',author+' · '+new Date(date).toLocaleString()))
       el('history').append(row)
     }
-    el('remote').replaceChildren()
+  }
+  function showFiles(source,files) {
+    lists[source]=files
+    const list=el(source)
+    list.replaceChildren()
     files.forEach((f,i)=>{
       const button=node('button','')
-      button.append(node('code',f.xy),node('span',f.name))
-      button.onclick=()=>select(i,true)
-      el('remote').append(button)
+      const path=node('span',f.name,'path')
+      button.title=source==='files'?(f.xy==='??'?'Untracked':'First column: index. Second: working tree.'):f.name
+      button.append(node('code',f.xy),path)
+      if (source==='outgoing') {
+        const split=f.name.lastIndexOf('/')+1
+        if (split) path.replaceChildren(node('small',f.name.slice(0,split)),f.name.slice(split))
+        button.firstChild.className=f.xy==='A'?'plus':f.xy==='D'?'minus':''
+        button.append(counts(f.added,f.deleted))
+      }
+      button.onclick=()=>select(source,i)
+      list.append(button)
     })
+  }
+  function showPending({entries,reason}) {
+    el('pendingTitle').textContent='Pending push'+(data.ahead?' · '+quantity(data.ahead,'commit'):'')
+    const pending=el('pending')
+    pending.replaceChildren()
+    if (!entries.length) {
+      pending.append(node('p',reason || (data.ahead===null?'No upstream comparison available.':'No outgoing commits.')))
+      return
+    }
+    const all=node('button','All changes')
+    all.onclick=()=>chooseCommit(-1)
+    pending.append(all)
+    entries.forEach(({sha,subject},i)=>{
+      const button=node('button','')
+      button.append(node('code',sha),node('span',subject))
+      button.onclick=()=>chooseCommit(i)
+      pending.append(button)
+    })
+    if (entries.length<data.ahead) pending.append(node('small','Showing the latest '+entries.length+' commits.'))
+  }
+  function showOutgoing(files,commit) {
+    scope=commit
+    el('pending').querySelectorAll('button').forEach((button,i)=>
+      button.setAttribute('aria-pressed',i===(commit?.index ?? -1)+1))
+    const summary=el('outgoingSummary')
+    summary.replaceChildren()
+    if (!commit && data.outgoing.reason && data.outgoing.entries.length) {
+      summary.textContent=data.outgoing.reason
+    } else if (data.outgoing.entries.length) {
+      const sum=key=>files.reduce((total,file)=>total+(file[key] || 0),0)
+      summary.append(node('strong',quantity(files.length,'file')),counts(sum('added'),sum('deleted')))
+    }
+    showFiles('outgoing',files)
+  }
+  function noNetChanges() {
+    return data.outgoing.reason || 'No net file changes. Select a commit to inspect it.'
+  }
+  async function chooseCommit(index) {
+    const name=selected?.source==='outgoing' && selected.name
+    const sha=data.outgoing.entries[index]?.sha
+    if (sha && selected?.sha!==sha) empty('Commit '+sha,'Reading files…')
+    const id=++request
+    if (index<0) showOutgoing(data.outgoing.files)
+    else {
+      const commit={index,sha}
+      showOutgoing([],commit)
+      el('outgoingSummary').textContent='Reading files…'
+      try {
+        const response=await fetch('/commit/'+data.version+'/'+index,{headers})
+        if (!response.ok) throw Error()
+        const {files}=await response.json()
+        if (scope!==commit) return
+        showOutgoing(files,commit)
+      } catch {
+        if (scope!==commit) return
+        el('outgoingSummary').textContent='Could not read files. Press the key to refresh.'
+        if (id===request) empty('Commit '+sha,'Commit unavailable. Press the key to refresh.')
+        return
+      }
+    }
+    if (id!==request) return
+    if (!lists.outgoing.length) return sha?empty('Commit '+sha,'No file changes in this commit.'):empty('Pending push',noNetChanges())
+    select('outgoing',Math.max(0,lists.outgoing.findIndex(f=>f.name===name)))
+  }
+  function empty(title,message) {
+    request++
+    selected=undefined
+    markFile()
+    el('filename').textContent=title
+    el('patch').replaceChildren(node('p',message))
   }
   async function action(kind) {
     if (busy || !connected) return
@@ -126,20 +207,26 @@ function createView(id) {
   }
   el('fetch').onclick=()=>action('fetch')
   el('pull').onclick=()=>action('pull')
-  async function select(i,remote=false) {
-    const id=++request
-    const file=(remote?data.incoming.files:data.files)[i]
-    const same=selected?.name===file.name && selected?.remote===remote
-    const position=same?[el('patch').scrollLeft,el('patch').scrollTop]:[0,0]
-    selected={name:file.name,remote}
-    for (const list of ['files','remote']) {
-      Array.from(el(list).children).forEach((b,j)=>b.setAttribute('aria-current',i===j && remote===(list==='remote')))
+  function markFile(source,index) {
+    for (const list of Object.keys(lists)) {
+      Array.from(el(list).children).forEach((b,j)=>b.setAttribute('aria-current',list===source && j===index))
     }
+  }
+  async function select(source,i) {
+    const id=++request
+    const file=lists[source][i]
+    const commit=source==='outgoing'?scope:undefined
+    const same=selected?.name===file.name && selected.source===source && selected.sha===commit?.sha
+    const position=same?[el('patch').scrollLeft,el('patch').scrollTop]:[0,0]
+    selected={name:file.name,source,sha:commit?.sha}
+    markFile(source,i)
     el('filename').textContent=(file.original?file.original+' → ':'')+file.name
     const panel=el('patch')
     panel.replaceChildren(node('p','Reading diff…'))
     try {
-      const response=await fetch((remote?'/incoming/':'/diff/')+data.version+'/'+i,{headers})
+      const route={files:'diff',remote:'incoming',outgoing:'outgoing'}[source]
+      const path=commit?'/commit/'+data.version+'/'+commit.index:'/'+route+'/'+data.version
+      const response=await fetch(path+'/'+i,{headers})
       if (!response.ok) throw Error()
       const sections=await response.json()
       if (id!==request) return
@@ -150,8 +237,8 @@ function createView(id) {
           panel.append(node('p','No text diff available. Press the key to update the file list.'))
           continue
         }
-        const pre=node('pre','')
-        const lines=patch.trimEnd().split('\n')
+        const pre=node('pre','',source==='outgoing'?'wrapped':'')
+        const lines=patch.replace(/\n$/,'').split('\n')
         for (const line of lines.slice(0,4000)) {
           const cls=line.startsWith('@@')?'hunk':line.startsWith('+')?'add':line.startsWith('-')?'del':''
           pre.append(node('span',line,cls))
@@ -178,7 +265,7 @@ function createView(id) {
     tab.title=data.repo+' · '+data.branch+' · '+info.text+' · '+info.detail
   }
   function update(snapshot) {
-    const positions=['files','remote','history','pending'].map(name=>[name,el(name).scrollTop])
+    const positions=['files','remote','history','pending','outgoing'].map(name=>[name,el(name).scrollTop])
     label.textContent=snapshot.repo
     close.setAttribute('aria-label','Close '+snapshot.repo)
     render(snapshot)

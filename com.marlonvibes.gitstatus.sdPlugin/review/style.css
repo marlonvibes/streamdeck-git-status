@@ -24,19 +24,31 @@ h2,.filename{font-size:15px;padding:15px 18px;font-weight:600;border-bottom:1px 
 nav{max-height:48vh;overflow:auto;padding:6px}
 nav button{display:flex;align-items:baseline;gap:12px;text-align:left;width:100%;border-radius:6px;padding:10px;font-size:14px;overflow-wrap:anywhere;white-space:pre-wrap}
 nav button:hover{background:#252d35}
-nav button[aria-current=true]{background:#203e39;color:#b8ffe6}
+nav button[aria-current=true],.pending button[aria-pressed=true]{background:#203e39;color:#b8ffe6}
 nav code{min-width:24px;color:#ffcb78}
-.pending,p{padding:16px 18px}
-.pending{font-size:14px;color:var(--sub);overflow-wrap:anywhere;max-height:30vh;overflow:auto}
-.pending div+div{margin-top:12px}
-aside h2:nth-of-type(2){border-top:1px solid var(--border)}
+p{padding:16px 18px}
+aside section:not([hidden])~section{border-top:1px solid var(--border)}
+.pending{max-height:24vh;overflow-wrap:anywhere;color:var(--sub)}
+.pending button{gap:9px;padding:8px 10px}
+.pending button:first-of-type{font-weight:600}
+.pending code{color:var(--accent);font-size:13px;flex-shrink:0}
+.pending>small,.pending p{display:block;padding:9px 10px}
+.outgoingSummary:not(:empty){display:flex;align-items:center;font-size:13px;color:var(--sub);background:#1e242b;padding:10px 18px}
+.outgoing button{align-items:center;gap:8px;padding:8px 10px}
+.outgoing code{min-width:14px;color:#97c6ff}
+.path{min-width:0}
+.path small{display:block;color:var(--sub);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.counts{display:flex;flex-shrink:0;gap:6px;white-space:nowrap;margin-left:auto;font:12px ui-monospace,Menlo,monospace;color:var(--sub)}
+.plus,.outgoing .plus{color:#8de5b0}.minus,.outgoing .minus{color:#ffa0a7}
 .filename{font:600 14px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap}
 .patch{overflow:auto;max-height:68vh;background:#12161a}
 h3{font-size:13px;color:var(--sub);font-weight:550;margin:0;padding:10px 18px;background:#1e242b}
 pre{margin:0;padding:10px 0;min-width:100%;width:max-content;font:13px/1.7 ui-monospace,Menlo,monospace;tab-size:4}
 pre span{display:block;padding:0 18px;min-height:1.7em}
+pre.wrapped{white-space:pre-wrap;overflow-wrap:anywhere;width:auto}
+pre.wrapped span{padding-left:calc(18px + 1ch);text-indent:-1ch}
 .add{background:#143329;color:#a6f1c7}.del{background:#3a2027;color:#ffb5b9}.hunk{background:#1b2b40;color:#a2caff}
-@media(max-width:760px){.layout{grid-template-columns:1fr}.time{margin-left:0}#mode{display:none}#copy{font-size:12px}nav{max-height:26vh}}
+@media(max-width:760px){.layout{grid-template-columns:minmax(0,1fr)}.time{margin-left:0}#mode{display:none}#copy{font-size:12px}nav{max-height:26vh}}
 .sync{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#19262a;border:1px solid #33514e;border-radius:12px;padding:16px 18px;margin-bottom:18px}
 .sync div{flex:1;min-width:220px}
 .sync p{padding:3px 0 0}
@@ -48,8 +60,7 @@ pre span{display:block;padding:0 18px;min-height:1.7em}
 .history{max-height:24vh;overflow:auto}
 .history div{padding:10px 16px;overflow-wrap:anywhere;border-bottom:1px solid var(--border)}
 .history small{display:block;font-size:12px;margin-top:3px}
-.remote:empty,.files:empty{padding:0}
-.remote{border-bottom:1px solid var(--border)}
+nav:empty{padding:0}
 .remote button[aria-current=true]{background:#233653;color:#c5dfff}
 .remote code{color:#97c6ff}
 #empty{width:92vw;margin:24px auto;color:var(--sub)}

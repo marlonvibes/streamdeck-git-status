@@ -24,10 +24,16 @@
 </section>
 <div role="status" class="feedback"></div>
 <div class="layout">
-<aside><h2>Incoming commits</h2><div class="history"></div>
-<nav class="remote" aria-label="Incoming files"></nav>
-<h2 class="changes"></h2><nav class="files"></nav>
-<h2>Pending push</h2><div class="pending"></div></aside>
+<aside>
+<section class="localSection"><h2 class="changes"></h2><nav class="files" aria-label="Local files"></nav></section>
+<section class="pushSection">
+<h2 class="pendingTitle">Pending push</h2><nav class="pending" aria-label="Outgoing commits"></nav>
+<div class="outgoingSummary" role="status"></div>
+<nav class="outgoing" aria-label="Pending push files"></nav>
+</section>
+<section class="incomingSection"><h2>Incoming commits</h2><div class="history"></div>
+<nav class="remote" aria-label="Incoming files"></nav></section>
+</aside>
 <article><div class="filename"></div><div class="patch"></div></article>
 </div>
 </div>

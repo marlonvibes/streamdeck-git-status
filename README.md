@@ -55,7 +55,8 @@ Here the fictional Lunar Cafe project is one commit behind. Selecting a file sho
 ![Local review of a fictional menu update, with the incoming commit, two files, a line-by-line diff and a Pull 1 commit button](docs/images/review.png)
 
 - **Local files** shows staged and working tree changes separately. `??` means untracked. Select a file to read its current diff.
-- **Incoming** shows authors, dates and the combined diff from the common ancestor. Renames appear as deletions and additions. **Pending push** lists up to 100 outgoing commit subjects.
+- **Pending push** opens the first changed file on a clean branch that is ahead. **All changes** compares the common ancestor with the local commit, excluding incoming and uncommitted changes. Select any of the latest 100 outgoing commits to inspect its own diff, including changes later reverted. Merge commits are compared with their first parent.
+- **Incoming** shows authors, dates and the combined diff from the common ancestor. Renames appear as deletions and additions.
 - **Pull** updates the checked-out branch only when Git can fast-forward cleanly to the reviewed revision. The plugin checks again before and after fetching. If the branch or remote changed, review the new snapshot. Avoid switching branches while the update runs.
 - **Copy review prompt** copies instructions and the repository and branch names. You decide whether to share them. No AI account is needed.
 

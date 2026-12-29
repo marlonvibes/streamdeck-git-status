@@ -60,7 +60,8 @@ test('registration, SVG, refresh and disappearance',async t=>{
   assert.deepEqual(sent.map(msg=>msg.event),['setImage','showAlert'])
 })
 
-const {shortName,patches,commits}=require('./com.marlonvibes.gitstatus.sdPlugin/status')
+const {shortName,patches}=require('./com.marlonvibes.gitstatus.sdPlugin/status')
+const {outgoing}=require('./com.marlonvibes.gitstatus.sdPlugin/outgoing')
 const {image}=require('./com.marlonvibes.gitstatus.sdPlugin/plugin')
 const {reviews}=require('./com.marlonvibes.gitstatus.sdPlugin/review')
 function fixture(t) {
@@ -132,7 +133,7 @@ test('opt-in fetch detects drift and marks failure without merging or pushing',a
   assert.equal(data.stale,false)
   assert.equal(data.ahead,1)
   assert.equal(data.behind,1)
-  assert.match((await commits(folder,data))[0],/local change/)
+  assert.equal((await outgoing(folder,data)).entries[0].subject,'local change')
   fs.renameSync(remote,remote+'.offline')
   assert.equal((await check(false)).stale,false)
   assert.equal((await check(true)).stale,true)
@@ -275,6 +276,109 @@ test('dashboard stays open for viewers, shuts down when idle and restarts with a
 })
 
 const {incoming,pull}=require('./com.marlonvibes.gitstatus.sdPlugin/incoming')
+async function reviewSession(t,folder) {
+  let url
+  const server=reviews(value=>{url=new URL(value)})
+  t.after(()=>server.close())
+  const key={}
+  const show=async()=>server.show(key,folder,await status({folder}),()=>true)
+  await server.reveal(()=>true)
+  await show()
+  const headers={'X-Review':url.hash.slice(1)}
+  const get=(route,extra)=>fetch(url.origin+route,{headers:{...headers,...extra}})
+  const next=events((await get('/events')).body.getReader())
+  const [data]=(await next()).tabs
+  headers['X-Tab']=data.id
+  return {data,get,close:()=>server.forget(key),refresh:async()=>{await show();return (await next()).tab}}
+}
+test('clean ahead reviews pin outgoing files, counts and commit patches to one snapshot',async t=>{
+  const {folder,git,write,root}=fixture(t)
+  git('init','--bare','-q',path.join(root,'origin.git'))
+  git('remote','add','origin',path.join(root,'origin.git'))
+  git('push','-qu','origin','main')
+  const odd='-name\t[1]\n*.txt'
+  write(odd,'literal\n')
+  write('demo file','first\n')
+  git('add','.')
+  git('commit','-qm','first subject')
+  const first=git('rev-parse','--short','HEAD').trim()
+  write('demo file','second\nline\n')
+  write('binary',Buffer.from([0,5]))
+  git('add','.')
+  git('commit','-qm','second subject')
+  const {data,get,refresh,close}=await reviewSession(t,folder)
+  assert.equal(data.count,0)
+  assert.equal(data.ahead,2)
+  assert.deepEqual(data.outgoing.entries.map(c=>c.subject),['second subject','first subject'])
+  assert.equal(data.outgoing.entries[1].sha,first)
+  assert.deepEqual(data.outgoing.files,[
+    {xy:'A',name:odd,added:1,deleted:0},
+    {xy:'A',name:'binary',added:null,deleted:null},
+    {xy:'M',name:'demo file',added:2,deleted:1}
+  ])
+  assert.equal((await get('/outgoing/1/0',{'X-Tab':'other'})).status,403)
+  assert.equal((await get('/commit/1/0',{'X-Review':'other'})).status,403)
+  assert.equal((await get('/outgoing/1/3')).status,404)
+  assert.equal((await get('/commit/1/2')).status,404)
+  assert.equal((await get('/commit/1/1/2')).status,404)
+  assert.equal((await get('/outgoing/1/HEAD')).status,409)
+  write('demo file','unreviewed\n')
+  git('commit','-qam','later')
+  git('update-ref','refs/remotes/origin/main','HEAD')
+  assert.match((await (await get('/outgoing/1/0')).json())[0][1],/\+literal/)
+  assert.match((await (await get('/outgoing/1/1')).json())[0][1],/Binary/)
+  const [[title,patch]]=await (await get('/outgoing/1/2')).json()
+  assert.equal(title,'Pending push')
+  assert.match(patch,/-base\n\+second\n\+line/)
+  assert.doesNotMatch(patch,/unreviewed/)
+  const {files}=await (await get('/commit/1/1')).json()
+  assert.deepEqual(files.map(f=>f.name),[odd,'demo file'])
+  const [[commit,change]]=await (await get('/commit/1/1/1')).json()
+  assert.equal(commit,'Commit '+first)
+  assert.match(change,/-base\n\+first/)
+  assert.equal((await get('/commit/1/1/2')).status,404)
+  const updated=await refresh()
+  assert.equal(updated.ahead,0)
+  assert.deepEqual(updated.outgoing.files,[])
+  for (const route of ['/outgoing/1/0','/commit/1/1','/commit/1/1/1'])
+    assert.equal((await get(route)).status,409)
+  close()
+  assert.equal((await get('/outgoing/2/0')).status,403)
+})
+test('local upstream with a reverted change retains individual commit previews',async t=>{
+  const {folder,git,write}=fixture(t)
+  git('branch','baseline')
+  git('branch','--set-upstream-to=baseline')
+  write('demo file','temporary\n')
+  git('commit','-qam','temporary')
+  write('demo file','base\n')
+  git('commit','-qam','undo')
+  const {data,get}=await reviewSession(t,folder)
+  assert.deepEqual(data.outgoing.files,[])
+  assert.equal(data.outgoing.entries.length,2)
+  assert.equal((await (await get('/commit/1/0')).json()).files[0].name,'demo file')
+  assert.match((await (await get('/commit/1/0/0')).json())[0][1],/-temporary\n\+base/)
+})
+test('merge preview uses its first parent and keeps renamed files as deletion and addition',async t=>{
+  const {folder,git,write}=fixture(t)
+  git('branch','baseline')
+  git('branch','--set-upstream-to=baseline')
+  git('checkout','-qb','side')
+  git('mv','demo file','new name')
+  git('commit','-qm','move file')
+  git('checkout','-q','main')
+  write('main only','first parent\n')
+  git('add','.')
+  git('commit','-qm','first parent')
+  git('merge','-q','--no-edit','side')
+  const {data,get}=await reviewSession(t,folder)
+  assert.equal(data.outgoing.files.length,3)
+  assert.deepEqual((await (await get('/commit/1/0')).json()).files,[
+    {xy:'D',name:'demo file',added:0,deleted:1},
+    {xy:'A',name:'new name',added:1,deleted:0}
+  ])
+  assert.match((await (await get('/commit/1/0/0')).json())[0][1],/-base/)
+})
 function behindFixture(t) {
   const repo=fixture(t)
   const {root,git,write}=repo
@@ -291,6 +395,23 @@ function behindFixture(t) {
   git('checkout','-q','main')
   return {...repo,head,target,remote}
 }
+test('diverged outgoing review excludes upstream, staged, unstaged and untracked content',async t=>{
+  const {folder,git,write}=behindFixture(t)
+  write('local','mine\n')
+  git('add','local')
+  git('commit','-qm','add local')
+  write('local','staged\n')
+  git('add','local')
+  write('local','unstaged\n')
+  write('untracked','secret')
+  const {data,get}=await reviewSession(t,folder)
+  assert.deepEqual(data.incoming.files.map(f=>f.name),['demo file'])
+  assert.deepEqual(data.outgoing.files.map(f=>f.name),['local'])
+  assert.match(data.incoming.reason,/diverged/)
+  const [[,patch]]=await (await get('/outgoing/1/0')).json()
+  assert.match(patch,/\+mine/)
+  assert.doesNotMatch(patch,/incoming|staged|secret/)
+})
 test('review displays pinned incoming changes and applies a single approved fast-forward',async t=>{
   const {folder,git,head,target}=behindFixture(t)
   const sent=[]

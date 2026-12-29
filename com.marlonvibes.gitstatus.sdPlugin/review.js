@@ -2,10 +2,11 @@ const http = require('node:http')
 const {randomBytes} = require('node:crypto')
 const {readFileSync} = require('node:fs')
 const {join} = require('node:path')
-const {commits,patches} = require('./status')
+const {patches} = require('./status')
 
 // Only the plugin can create a session. The browser never supplies a repository or a path.
 const {incoming,incomingPatch,pull}=require('./incoming')
+const {outgoing,changedFiles,outgoingPatch}=require('./outgoing')
 function reviews(open,refresh,idleMs=60000) {
   const clients=new Set()
   let secret, idle, lastOpened=0, active, newestPress=0, stopped=false
@@ -77,12 +78,32 @@ function reviews(open,refresh,idleMs=60000) {
         return
       }
       if (!session) return end(403)
-      const match=req.url.match(/^\/(?:diff|incoming)\/(\d+)\/(\d+)$/)
-      if (!match || Number(match[1])!==session.version) return end(409)
-      const remote=req.url.startsWith('/incoming/')
-      const file=(remote?session.review.files:session.files)?.[Number(match[2])]
-      if (!file) return end(404)
-      const result=remote?await incomingPatch(session.cwd,session.review,file):await patches(session.cwd,file)
+      const match=req.url.match(/^\/(diff|incoming|outgoing|commit)\/(\d+)\/(\d+)(?:\/(\d+))?$/)
+      if (!match || Number(match[2])!==session.version) return end(409)
+      const [,kind,,index,item]=match
+      const {cwd,review,pending}=session
+      let result
+      if (kind==='commit') {
+        const entry=pending.entries[Number(index)]
+        if (!entry) return end(404)
+        if (item===undefined) {
+          entry.files??=await changedFiles(cwd,[entry.oid])
+          result={files:entry.files}
+        } else {
+          const file=entry.files?.[Number(item)]
+          if (!file) return end(404)
+          result=await outgoingPatch(cwd,pending,file,entry)
+        }
+      } else {
+        if (item!==undefined) return end(409)
+        const files={diff:session.files,incoming:review.files,outgoing:pending.files}
+        const file=files[kind]?.[Number(index)]
+        if (!file) return end(404)
+        if (kind==='outgoing') result=await outgoingPatch(cwd,pending,file)
+        else if (kind==='incoming') result=await incomingPatch(cwd,review,file)
+        else result=await patches(cwd,file)
+      }
+      if (sessions.get(session.id)!==session || session.version!==Number(match[2])) return end(409)
       end(200,JSON.stringify(result),'application/json')
     } catch { end(422) }
   })
@@ -125,7 +146,7 @@ function reviews(open,refresh,idleMs=60000) {
   }
   async function show(key,cwd,data,current,order=newestPress+1) {
     const review=await incoming(cwd,data).catch(()=>({reason:'Cannot compare this upstream. Check its history and tracking settings.'}))
-    const pending=await commits(cwd,data).catch(()=>null)
+    const pending=await outgoing(cwd,data,review)
     if (!current() || stopped) return
     await listen()
     armIdle()
@@ -138,9 +159,11 @@ function reviews(open,refresh,idleMs=60000) {
       sessions.set(session.id,session)
     }
     session.review=review
+    session.pending=pending
     const {entries,files,reason,pin}=review
     session.files=data.files
-    session.snapshot={...data,id:session.id,pending,incoming:{entries,files,reason,target:pin?.target},
+    session.snapshot={...data,id:session.id,incoming:{entries,files,reason,target:pin?.target},
+      outgoing:{entries:pending.entries.map(({sha,subject})=>({sha,subject})),files:pending.files,reason:pending.reason},
       version:++session.version,time:Date.now()}
     // Slow fetches must not steal focus from a later key press.
     const activate=!!order && order>=newestPress

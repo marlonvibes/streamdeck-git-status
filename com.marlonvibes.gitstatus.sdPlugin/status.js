@@ -128,11 +128,6 @@ async function status({folder='',label='',short=true,autoFetch=false},memory={},
   } catch { return {name,text:'Check path',detail:'Unavailable',color:'#abb5c7'} }
 }
 
-async function commits(cwd,data) {
-  if (!data.ahead) return []
-  const output=await git(cwd,['log','-100','--no-show-signature','--format=%h %s','@{upstream}..HEAD','--'])
-  return output.trimEnd().split('\n').filter(Boolean)
-}
 async function patches(cwd,file) {
   const args=['diff','--no-color','--no-ext-diff','--no-textconv','--no-relative']
   const diff = extra=>git(cwd,[...args,...extra],{patch:true})
@@ -158,4 +153,4 @@ function fetchProblem(error) {
   if (/remote ref|tracking branch/i.test(message)) return 'Check the upstream branch and remote configuration.'
   return 'Fetch failed. Check the remote in your terminal.'
 }
-module.exports={git,inspect,remoteInfo,updateRemote,fetchProblem,status,parse,directory,shortName,commits,patches}
+module.exports={git,inspect,remoteInfo,updateRemote,fetchProblem,status,parse,directory,shortName,patches}

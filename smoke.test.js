@@ -53,12 +53,43 @@ for (const incoming of [false,true]) test(incoming?'Browser renders incoming com
   }
 })
 
-test('dashboard switches tabs, retains the selected file and scroll, then closes a tab', {skip:process.env.SKIP_BROWSER==='1' || !fs.existsSync(chrome)},async t=>{
-  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'deck-tabs-'))
+async function dashboard(t,names,setup,script) {
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'deck-ui-'))
   const plugin=path.join(dir,'plugin')
   fs.cpSync(path.join(__dirname,'com.marlonvibes.gitstatus.sdPlugin'),plugin,{recursive:true})
   // Run assertions inside an isolated copy of the page, without exposing test hooks in the package.
-  fs.appendFileSync(path.join(plugin,'review/app.js'),`
+  fs.appendFileSync(path.join(plugin,'review/app.js'),script)
+  const urls=[]
+  const ws={readyState:1,send:msg=>{
+    const event=JSON.parse(msg)
+    if (event.event==='openUrl') urls.push(event.payload.url)
+  }}
+  require(path.join(plugin,'plugin')).connect(ws,'demo','registerPlugin')
+  t.after(()=>{
+    ws.onclose()
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})
+  })
+  for (const name of names) {
+    const folder=path.join(dir,name)
+    fs.mkdirSync(folder)
+    const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:folder,env:{HOME:dir,PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1'}})
+    git('init','-q','-b','main')
+    setup(folder,git,dir)
+    for (const event of ['willAppear','keyDown','keyUp']) await ws.onmessage({data:JSON.stringify({event,context:name,payload:{settings:{folder}}})})
+  }
+  assert.equal(urls.length,1)
+  const {stdout}=await promisify(execFile)(chrome,[
+    '--headless','--disable-background-networking','--disable-sync','--no-default-browser-check','--no-first-run',
+    '--disable-extensions','--user-data-dir='+path.join(dir,'chrome'),'--dump-dom','--virtual-time-budget=10000',urls[0]
+  ],{timeout:18000})
+  assert.ok(stdout.includes('data-result="passed"'))
+}
+
+test('dashboard switches tabs, retains the selected file and scroll, then closes a tab', {skip:process.env.SKIP_BROWSER==='1' || !fs.existsSync(chrome)},async t=>{
+  await dashboard(t,['alpha','bravo'],folder=>{
+    fs.writeFileSync(path.join(folder,'first.txt'),'first')
+    fs.writeFileSync(path.join(folder,'second.txt'),Array.from({length:200},(_,i)=>'line '+i).join('\n'))
+  },`
     let phase=0
     const observer=new MutationObserver(()=>{
       const tabs=document.querySelectorAll('[role=tab]')
@@ -83,27 +114,55 @@ test('dashboard switches tabs, retains the selected file and scroll, then closes
     })
     observer.observe(document.body,{childList:true,subtree:true})
   `)
-  const urls=[]
-  const ws={readyState:1,send:msg=>{
-    const event=JSON.parse(msg)
-    if (event.event==='openUrl') urls.push(event.payload.url)
-  }}
-  require(path.join(plugin,'plugin')).connect(ws,'demo','registerPlugin')
-  t.after(()=>{
-    ws.onclose()
-    fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})
-  })
-  for (const name of ['alpha','bravo']) {
-    const folder=path.join(dir,name)
-    execFileSync('/usr/bin/git',['init','-q',folder],{env:{HOME:dir,PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1'}})
-    fs.writeFileSync(path.join(folder,'first.txt'),'first')
-    fs.writeFileSync(path.join(folder,'second.txt'),Array.from({length:200},(_,i)=>'line '+i).join('\n'))
-    for (const event of ['willAppear','keyDown','keyUp']) await ws.onmessage({data:JSON.stringify({event,context:name,payload:{settings:{folder}}})})
-  }
-  assert.equal(urls.length,1)
-  const {stdout}=await promisify(execFile)(chrome,[
-    '--headless','--disable-background-networking','--disable-sync','--no-default-browser-check','--no-first-run',
-    '--disable-extensions','--user-data-dir='+path.join(dir,'chrome'),'--dump-dom','--virtual-time-budget=10000',urls[0]
-  ],{timeout:18000})
-  assert.ok(stdout.includes('data-result="passed"'))
+})
+
+test('clean ahead branch opens the net diff and supports file and commit selection', {skip:process.env.SKIP_BROWSER==='1' || !fs.existsSync(chrome)},async t=>{
+  await dashboard(t,['demo'],(folder,git,dir)=>{
+    git('config','user.name','Example')
+    git('config','user.email','example@example.invalid')
+    const write=value=>fs.writeFileSync(path.join(folder,'a.md'),value+'\n')
+    write('original')
+    git('add','a.md')
+    git('commit','-qm','Initial')
+    const remote=path.join(dir,'origin.git')
+    git('init','--bare','-q',remote)
+    git('remote','add','origin',remote)
+    git('push','-qu','origin','main')
+    write('draft')
+    git('commit','-qam','Add a draft')
+    write('finished '+'word '.repeat(130))
+    fs.writeFileSync(path.join(folder,'b.txt'),'<b>second file</b>\n')
+    git('add','b.txt')
+    git('commit','-qam','Finish <b>draft</b>')
+  },`
+    let phase=0
+    const observer=new MutationObserver(()=>{
+      const panel=document.querySelector('main:not([hidden])')
+      if (!panel?.querySelector('.patch pre')) return
+      const patch=panel.querySelector('.patch')
+      const text=patch.textContent
+      const files=panel.querySelectorAll('.outgoing button')
+      const [all,latest,first]=panel.querySelectorAll('.pending button')
+      if (phase===0 && text.includes('+finished') && text.includes('-original')) {
+        if (files.length!==2 || !files[0].matches('[aria-current=true]') || patch.scrollWidth>patch.clientWidth ||
+            panel.querySelector('.outgoingSummary .plus').textContent!=='+2' ||
+            panel.querySelector('.outgoingSummary .minus').textContent!=='−1') return
+        phase++
+        files[1].click()
+      } else if (phase===1 && text.includes('+<b>second file</b>') && !panel.querySelector('b')) {
+        phase++
+        first.click()
+      } else if (phase===2 && text.includes('+draft') && files.length===1) {
+        phase++
+        latest.click()
+      } else if (phase===3 && text.includes('-draft') && text.includes('+finished')) {
+        phase++
+        all.click()
+      } else if (phase===4 && text.includes('-original') && text.includes('+finished')) {
+        document.body.dataset.result='passed'
+        observer.disconnect()
+      }
+    })
+    observer.observe(document.body,{childList:true,subtree:true})
+  `)
 })
